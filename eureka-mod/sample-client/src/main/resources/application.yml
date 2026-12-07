@@ -1,0 +1,17 @@
+server:
+  port: 18090
+
+spring:
+  application:
+    name: sample-client
+
+eureka:
+  client:
+    serviceUrl:
+      defaultZone: ${EUREKA_SERVER:http://localhost:8761/eureka/}
+    # demo defaults: registry refresh every 30s; set lower for snappier local demos
+  instance:
+    # advertise the IP so the load balancer can reach this instance directly
+    prefer-ip-address: true
+    lease-renewal-interval-in-seconds: 10
+    lease-expiration-duration-in-seconds: 30

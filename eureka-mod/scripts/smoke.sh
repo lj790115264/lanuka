@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# EurekaMod smoke test - exercises the Eureka REST protocol and the admin API.
+# Prerequisites: server running at http://localhost:8761 (java -jar server/target/devhelper-server.jar)
+# Usage: bash scripts/smoke.sh
+set -u
+BASE="${BASE:-http://localhost:8761}"
+PASS=0; FAIL=0
+
+check() { # check <name> <expected> <actual>
+  if [ "$2" = "$3" ]; then
+    echo "PASS  $1 ($3)"; PASS=$((PASS+1))
+  else
+    echo "FAIL  $1 (expected $2, got $3)"; FAIL=$((FAIL+1))
+  fi
+}
+
+APP=SMOKEAPP
+INST=smoke-i-1
+REG_BODY='{"instance":{"instanceId":"smoke-i-1","hostName":"smokehost","app":"SMOKEAPP","ipAddr":"10.9.9.9","status":"UP","overriddenStatus":"UNKNOWN","port":{"$":18080,"@enabled":"true"},"securePort":{"$":443,"@enabled":"false"},"countryId":1,"dataCenterInfo":{"@class":"com.netflix.appinfo.InstanceInfo$DefaultDataCenterInfo","name":"MyOwn"},"vipAddress":"smokeapp","lastDirtyTimestamp":"1700000000000"}}'
+
+# ---- Eureka REST protocol ----
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/eureka/apps/$APP" \
+  -H "Content-Type: application/json" -H "Accept: application/json" -d "$REG_BODY")
+check "register -> 204" 204 "$code"
+sleep 1
+
+json=$(curl -s -H "Accept: application/json" "$BASE/eureka/apps")
+echo "$json" | grep -q '"apps__hashcode"' && hc=ok || hc=missing
+check "GET /apps contains apps__hashcode" ok "$hc"
+echo "$json" | grep -q "\"app\":\"$APP\"" && seen=ok || seen=missing
+check "GET /apps contains $APP" ok "$seen"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/eureka/apps/$APP/$INST")
+check "heartbeat known instance -> 200" 200 "$code"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/eureka/apps/$APP/no-such-id")
+check "heartbeat unknown instance -> 404" 404 "$code"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/eureka/apps/delta" -H "Accept: application/json")
+check "GET /apps/delta -> 200" 200 "$code"
+
+xml=$(curl -s -H "Accept: application/xml" "$BASE/eureka/apps")
+echo "$xml" | grep -q "<applications>" && x=ok || x=missing
+check "XML /apps root element" ok "$x"
+
+# ---- Admin API: manual service ----
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/admin/api/manual" \
+  -H "Content-Type: application/json" \
+  -d '{"appName":"smokemanual","ipAddr":"10.9.9.10","port":18081,"metadata":{"env":"smoke"}}')
+check "admin add manual service -> 200" 200 "$code"
+
+eternal=$(curl -s -H "Accept: application/json" "$BASE/eureka/apps" \
+  | grep -c '"durationInSecs":2147483' || true)
+[ "$eternal" -gt 0 ] && c=ok || c=missing
+check "manual instance has max-safe lease (2147483s)" ok "$c"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/admin/api/manual" \
+  -H "Content-Type: application/json" -d '{"appName":"smokemanual","ipAddr":"10.9.9.10","port":18081}')
+check "duplicate instanceId -> 409" 409 "$code"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/admin/api/manual" \
+  -H "Content-Type: application/json" -d '{"appName":"bad name!","ipAddr":"1.2.3.4","port":1}')
+check "invalid appName -> 400" 400 "$code"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/admin/api/manual/SMOKEMANUAL/SMOKEMANUAL:10.9.9.10:18081/status?value=DOWN")
+check "manual status -> DOWN -> 200" 200 "$code"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/admin/api/manual/SMOKEMANUAL/SMOKEMANUAL:10.9.9.10:18081/status?value=UP")
+check "manual status -> UP -> 200" 200 "$code"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/admin/api/instance/$APP/$INST/status?value=OUT_OF_SERVICE")
+check "status override on any instance -> 200" 200 "$code"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$BASE/admin/api/instance/$APP/$INST/status?value=UP")
+check "restore status override -> 200" 200 "$code"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$BASE/admin/api/manual/SMOKEMANUAL/SMOKEMANUAL:10.9.9.10:18081")
+check "admin delete manual service -> 200" 200 "$code"
+
+# ---- cleanup ----
+code=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$BASE/eureka/apps/$APP/$INST")
+check "cancel registration -> 200" 200 "$code"
+
+echo "----------------------------------------"
+echo "passed=$PASS failed=$FAIL"
+[ "$FAIL" = 0 ]

@@ -1,0 +1,164 @@
+# DevHelper — 开发辅助工具箱（集成魔改版 Eureka 注册中心）
+
+基于官方 `spring-cloud-starter-netflix-eureka-server` 扩展的注册中心：
+
+- **100% 协议兼容 Spring Cloud**：注册 / 心跳 / 发现 / delta / 自我保护全部由官方 server 代码承载，Spring 应用按标准方式接入，零改动
+- **手动录入服务地址**：把任意 IP:PORT（老系统、非 Java 服务、设备）注册成可被 Feign / LoadBalancer 按服务名发现调用的实例，永不剔除、重启自动恢复
+- **内置管理控制台**：Vue 3 单页，实时查看实例、手动增删、任意实例状态覆盖（下线/恢复）
+- **桌面壳（Tauri 2）**：双击即用，自动拉起 Java 服务并在窗口中打开管理页，关闭窗口自动结束服务进程
+
+```
+eureka-mod/
+├── server/         Eureka 服务端 + 手动服务注入 + Admin API（JDK 8, Boot 2.7.18, Cloud 2021.0.9）
+├── admin-ui/       Vue 3 + Vite + TS + Element Plus 管理界面（构建产物进 server 静态资源）
+├── sample-client/  验证用 Spring Cloud 应用（eureka-client + openfeign + loadbalancer）
+├── desktop/        Tauri 2 桌面壳（Java 作为子进程，端口就绪后导航到管理页）
+└── scripts/        smoke.sh 协议冒烟测试
+```
+
+## 快速开始
+
+```bash
+# 1. 构建管理界面（产物输出到 server/src/main/resources/static/admin）
+cd admin-ui && npm install --registry=https://registry.npmmirror.com && npm run build && cd ..
+
+# 2. 打包服务端（JDK 8+, Maven 3.6+）
+mvn package -DskipTests
+
+# 3. 启动
+java -jar server/target/devhelper-server.jar
+# 浏览器打开 http://localhost:8761/admin/  即管理控制台
+# Spring 应用接入地址: http://localhost:8761/eureka/
+```
+
+验证用示例客户端：
+
+```bash
+java -jar sample-client/target/sample-client.jar
+# http://localhost:18090/services        发现到的服务列表
+# http://localhost:18090/feign-ping      Feign 按服务名调用手动服务 echo-svc
+# http://localhost:18090/call/ECHO-SVC   LoadBalancer 按名调用（服务名可变）
+```
+
+桌面壳：
+
+```bash
+cd desktop
+npm install --registry=https://registry.npmmirror.com
+npx tauri build            # 产物在 src-tauri/target/release/bundle/
+# 或 npx tauri dev 本地调试
+```
+
+桌面程序行为：**关闭窗口只是隐藏到系统托盘，注册中心继续后台运行**；左键单击托盘图标或右键选「显示管理界面」重新打开窗口；只有托盘菜单的「退出（停止注册中心）」才会真正结束服务进程。重复双击 exe 会聚焦已运行的窗口（单实例）。
+
+## Spring 应用接入（与接入原生 Eureka 完全一致）
+
+```yaml
+spring:
+  application:
+    name: your-app
+
+eureka:
+  client:
+    serviceUrl:
+      defaultZone: http://localhost:8761/eureka/
+    registry-fetch-interval-seconds: 30      # 默认值，可不动
+  instance:
+    prefer-ip-address: true
+    lease-renewal-interval-in-seconds: 30    # 心跳间隔
+    lease-expiration-duration-in-seconds: 90 # 租约时长
+```
+
+- 服务端需要鉴权时：`defaultZone: http://user:pass@host:8761/eureka/`（客户端自动携带 Basic Auth）
+- 已知部署差异：spring-boot 版部署的 REST 前缀是 `/eureka/apps`（Netflix war 部署的 `/eureka/v2/apps` 在此不可用；Spring 客户端不受影响）
+
+## 手动添加服务
+
+方式一：管理页面「新增手动服务」；方式二：REST API。
+
+```bash
+# 新增（appName 自动转大写；instanceId/vipAddress/hostName 可省略，见服务端默认值）
+curl -X POST http://localhost:8761/admin/api/manual -H "Content-Type: application/json" -d '{
+  "appName": "OLD-SYSTEM",
+  "ipAddr": "10.0.0.5",
+  "port": 8080,
+  "metadata": { "zone": "office", "desc": "内网老系统" }
+}'
+
+# 全量实例（含真实客户端与手动实例，标注 manual 来源）
+curl http://localhost:8761/admin/api/overview
+
+# 手动实例改状态
+curl -X PUT "http://localhost:8761/admin/api/manual/OLD-SYSTEM/OLD-SYSTEM:10.0.0.5:8080/status?value=DOWN"
+
+# 删除
+curl -X DELETE http://localhost:8761/admin/api/manual/OLD-SYSTEM/OLD-SYSTEM:10.0.0.5:8080
+
+# 任意实例（含真实客户端）状态覆盖 / 恢复 —— 等价官方 dashboard 下线按钮
+curl -X POST "http://localhost:8761/admin/api/instance/YOUR-APP/your-host:your-app:8080/status?value=OUT_OF_SERVICE"
+curl -X DELETE "http://localhost:8761/admin/api/instance/YOUR-APP/your-host:your-app:8080/status?value=UP"
+```
+
+添加后，其它 Spring 应用即可按服务名发现并调用（vipAddress 默认为服务名小写）：
+
+```java
+@FeignClient(name = "old-system")   // 调用 http://10.0.0.5:8080
+public interface OldSystemClient { ... }
+```
+
+## Admin API 一览（前缀 /admin/api）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | /overview | 服务器状态 + 全量实例（manual 标注来源） |
+| GET | /manual | 手动服务定义列表 |
+| POST | /manual | 新增手动服务（重复 instanceId → 409） |
+| PUT | /manual/{app}/{id} | 编辑（IP/端口/元数据等，自动重新注册） |
+| PUT | /manual/{app}/{id}/status?value= | 手动实例改状态 |
+| DELETE | /manual/{app}/{id} | 删除手动服务 |
+| POST | /instance/{app}/{id}/status?value= | 任意实例状态覆盖 |
+| DELETE | /instance/{app}/{id}/status?value= | 删除状态覆盖（恢复） |
+
+鉴权：配置 `devhelper.admin.token: <token>` 后所有请求需带 `X-Admin-Token: <token>` 头；缺省关闭。
+
+## 服务端配置（application.yml）
+
+```yaml
+server:
+  port: 8761
+devhelper:
+  # 手动服务快照目录。缺省 ~/.devhelper/data（与启动方式/工作目录无关，
+  # 命令行、IDEA、桌面程序共用同一份数据）；需要隔离时再显式配置
+  # data-dir: ~/.devhelper/data
+  admin:
+    token: ""               # 非空则启用 X-Admin-Token 鉴权
+eureka:
+  server:
+    enable-self-preservation: true   # 见下方「自我保护说明」
+    use-read-only-response-cache: false  # 注册变化即时可见（官方支持该项，客户端无感知）
+```
+
+### 自我保护说明（重要）
+
+手动实例不发送心跳但仍计入续约阈值，因此**默认配置下服务器会长期处于自我保护模式**：
+真实客户端下线后不会被自动剔除（管理页会显示「低于阈值」告警及其最后心跳时间，由人判断是否手动下线）。手动实例自身两种模式下都安全：租约 ~24.8 天 + 服务端每小时续约，永不被剔除。
+
+若希望死掉的真实客户端 ~3 分钟内被自动剔除：
+
+```yaml
+eureka:
+  server:
+    enable-self-preservation: false
+```
+
+## 冒烟测试
+
+```bash
+bash scripts/smoke.sh    # 17 项断言：注册204/心跳200/未知404/delta/apps__hashcode/XML/手动服务/状态覆盖…
+```
+
+## 实现要点（为什么兼容性是「免费」的）
+
+- 手动实例通过 spring-cloud-netflix 的 `InstanceRegistry`（`PeerAwareInstanceRegistryImpl` 子类）注入，走与真实客户端完全相同的注册路径——delta 队列、`apps__hashcode`、响应缓存、事件发布全部原生正确
+- 防剔除不靠 hack：`Lease` 构造器用 **int 乘法** 计算 `durationInSecs * 1000`，超过 2147483 秒会 int 溢出为负（立即过期）。手动实例取 int 安全上限 ~24.8 天，服务端每小时 `renew()` 续期（每次续期把过期时间推后一个租期），等效永久
+- 客户端 404 心跳自动重注册、`STARTING→UP`、`host:app:port` 实例 ID 等行为均为官方语义，无需服务端适配

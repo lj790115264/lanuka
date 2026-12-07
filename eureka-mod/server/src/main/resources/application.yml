@@ -1,0 +1,49 @@
+server:
+  port: 8761
+
+spring:
+  application:
+    name: devhelper
+  main:
+    # Eureka Server + Boot 2.6+: the server beans form a legitimate circular dependency chain,
+    # this is the documented switch spring-cloud-netflix requires.
+    allow-circular-references: true
+  freemarker:
+    # Official dashboard templates are packaged inside the jar
+    prefer-file-system-access: false
+
+eureka:
+  client:
+    # Standalone mode: this server registers with nobody and fetches nobody's registry
+    register-with-eureka: false
+    fetch-registry: false
+  server:
+    # Standalone: don't apply the 5-minute peer-sync warmup to the renewal threshold
+    wait-time-in-ms-when-sync-empty: 0
+    # Read-write response cache only: registry changes (registers, manual adds) become
+    # visible to clients immediately instead of after up to 30s of the read-only tier.
+    # Fully client-compatible; the official server supports disabling this tier.
+    use-read-only-response-cache: false
+    # Defaults kept as official: enable-self-preservation=true, eviction-interval-timer-in-ms=60000.
+    # NOTE: manually-added instances never send heartbeats, so with self-preservation enabled
+    # (the default) the server will sit in self-preservation mode and stop evicting dead real
+    # clients too. Manual instances are immune either way: their lease is ~24.8 days and the
+    # server renews it hourly (Lease's constructor multiplies durationInSecs*1000 in int math,
+    # so values above 2147483 overflow to negative and would expire instantly).
+    # To auto-evict dead real clients, set: eureka.server.enable-self-preservation: false
+  instance:
+    hostname: localhost
+
+devhelper:
+  # Directory for the manual-services JSON snapshot; created on demand.
+  # Default (when unset): ~/.devhelper/data - independent of the process working
+  # directory, so jar / IDE / desktop-shell launches all share one data location.
+  # data-dir: ~/.devhelper/data
+  admin:
+    # When non-empty, every /admin/api request must carry header "X-Admin-Token: <token>"
+    token: ""
+
+logging:
+  level:
+    com.netflix.eureka: INFO
+    com.netflix.discovery: INFO

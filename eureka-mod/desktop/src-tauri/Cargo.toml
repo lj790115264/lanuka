@@ -1,0 +1,28 @@
+[package]
+name = "devhelper-desktop"
+version = "1.0.0"
+edition = "2021"
+description = "EurekaMod desktop shell: launches the bundled Eureka server and shows the admin console"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Second launch of the exe focuses the existing window instead of stacking instances
+tauri-plugin-single-instance = "2"
+
+[target.'cfg(windows)'.dependencies]
+# Job Object safety net: the bundled java server dies with the shell even on hard kill
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+[profile.release]
+strip = true
+lto = true

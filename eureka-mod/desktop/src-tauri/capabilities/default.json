@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default capability: the splash page makes no IPC calls; core defaults suffice.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

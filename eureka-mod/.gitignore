@@ -1,0 +1,18 @@
+# Maven
+target/
+
+# Node
+node_modules/
+dist/
+
+# Runtime data (manual-services snapshot)
+data/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Tauri / Rust
+src-tauri/target/
+**/src-tauri/gen/

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>DevHelper</title>
+  <style>
+    html, body { height: 100%; margin: 0; }
+    body {
+      display: flex; align-items: center; justify-content: center;
+      background: #1f2d3d; color: #e6ebf0;
+      font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      flex-direction: column; gap: 18px; user-select: none;
+    }
+    .logo { font-size: 34px; font-weight: 700; letter-spacing: 1px; }
+    .sub { font-size: 13px; color: #b4c0d0; }
+    .spinner {
+      width: 34px; height: 34px; border-radius: 50%;
+      border: 3px solid #3d556e; border-top-color: #409eff;
+      animation: spin 0.9s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #msg { font-size: 13px; color: #b4c0d0; min-height: 18px; }
+    #msg.err { color: #f78989; white-space: pre-line; text-align: center; max-width: 80vw; }
+  </style>
+</head>
+<body>
+  <div class="logo">DevHelper</div>
+  <div class="spinner"></div>
+  <div id="msg">正在启动注册中心…</div>
+  <script>
+    // The Rust shell updates #msg on progress; navigation to the admin UI is done
+    // by the shell once http://127.0.0.1:8761 answers.
+    window.__splashMsg = function (text, isErr) {
+      var el = document.getElementById('msg');
+      el.textContent = text;
+      el.className = isErr ? 'err' : '';
+    };
+  </script>
+</body>
+</html>
