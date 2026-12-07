@@ -42,6 +42,15 @@ devhelper:
   admin:
     # When non-empty, every /admin/api request must carry header "X-Admin-Token: <token>"
     token: ""
+  mq:
+    # Embedded RocketMQ-compatible in-memory broker (DevHelper 消息队列模块).
+    # Point rocketmq-client at localhost:${nameserver-port} and it just works.
+    # Purely in-memory: topics/messages/offsets are cleared on restart.
+    enabled: true
+    nameserver-port: 9876
+    broker-port: 10911
+    broker-name: devhelper
+    max-messages-per-queue: 10000
 
 logging:
   level:

@@ -1,6 +1,10 @@
-# DevHelper — 开发辅助工具箱（集成魔改版 Eureka 注册中心）
+# DevHelper — 开发辅助工具箱（集成魔改版 Eureka 注册中心 + RocketMQ 兼容内存队列）
 
-基于官方 `spring-cloud-starter-netflix-eureka-server` 扩展的注册中心：
+多模块开发辅助工具（首页 `/#/` 模块卡片，点击进入各模块）。
+
+## 模块一：注册中心
+
+基于官方 `spring-cloud-starter-netflix-eureka-server` 扩展：
 
 - **100% 协议兼容 Spring Cloud**：注册 / 心跳 / 发现 / delta / 自我保护全部由官方 server 代码承载，Spring 应用按标准方式接入，零改动
 - **手动录入服务地址**：把任意 IP:PORT（老系统、非 Java 服务、设备）注册成可被 Feign / LoadBalancer 按服务名发现调用的实例，永不剔除、重启自动恢复
@@ -15,6 +19,29 @@ eureka-mod/
 ├── desktop/        Tauri 2 桌面壳（Java 作为子进程，端口就绪后导航到管理页）
 └── scripts/        smoke.sh 协议冒烟测试
 ```
+
+
+
+## 模块二：消息队列（RocketMQ 兼容内存 Broker）
+
+内嵌的本地内存消息队列，**标准 `rocketmq-client` jar 直连收发**（remoting 协议，NameServer 9876 + Broker 10911），兼容 DefaultMQProducer / DefaultMQPushConsumer / rocketmq-spring-boot-starter / spring-cloud-stream-rocketmq。
+
+```java
+DefaultMQProducer producer = new DefaultMQProducer("demo-producer");
+producer.setNamesrvAddr("localhost:9876");
+producer.start();
+producer.send(new Message("dev-demo-topic", "TAG", "hello".getBytes()));
+```
+
+- Topic 自动创建（每 Topic 8 读 8 写队列）、TAG 过滤、长轮询挂起唤醒
+- 消费位点内存管理：不提交位点即重投（at-least-once）；支持 CONSUMER_SEND_MSG_BACK 重投到 `%RETRY%<group>`
+- 纯内存：重启后 Topic/消息/位点清空；每队列最多保留 10000 条（自动丢最旧）
+- 管理页 MQ 控制台（`#/mq`）：Topic 列表、队列位点、消费组积压、**手动发送消息**、消息查看、清空 Topic
+- Admin API（前缀 `/admin/api/mq`）：`GET /status`、`GET /topics`、`POST /send`（手动发送）、`GET /messages?topic=&queueId=&limit=`、`GET /consumers`、`DELETE /topics/{topic}`
+- 配置：`devhelper.mq.enabled`（默认 true）、`nameserver-port`、`broker-port`、`broker-name`、`max-messages-per-queue`
+
+验证：sample-client 内置 `rocketmq-client:5.0.0` 真客户端（`/mq-demo/send`、`/mq-demo/received`、`/mq-demo/status`），端到端收发实测通过。
+
 
 ## 快速开始
 

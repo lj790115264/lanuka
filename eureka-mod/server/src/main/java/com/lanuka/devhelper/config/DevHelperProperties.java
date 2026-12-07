@@ -20,6 +20,8 @@ public class DevHelperProperties {
 
     private final Admin admin = new Admin();
 
+    private final Mq mq = new Mq();
+
     public String getDataDir() {
         return dataDir;
     }
@@ -32,6 +34,10 @@ public class DevHelperProperties {
         return admin;
     }
 
+    public Mq getMq() {
+        return mq;
+    }
+
     public static class Admin {
         /** When non-empty, /admin/api requests must carry header X-Admin-Token with this value. */
         private String token = "";
@@ -42,6 +48,58 @@ public class DevHelperProperties {
 
         public void setToken(String token) {
             this.token = token;
+        }
+    }
+
+    public static class Mq {
+        /** Master switch for the embedded RocketMQ-compatible broker. */
+        private boolean enabled = true;
+        /** NameServer port: point rocketmq-client at this address. */
+        private int nameserverPort = 9876;
+        /** Broker port: the route table advertises this address to clients. */
+        private int brokerPort = 10911;
+        private String brokerName = "devhelper";
+        /** Per-queue retained-message capacity (drop-oldest). */
+        private int maxMessagesPerQueue = 10000;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public int getNameserverPort() {
+            return nameserverPort;
+        }
+
+        public void setNameserverPort(int nameserverPort) {
+            this.nameserverPort = nameserverPort;
+        }
+
+        public int getBrokerPort() {
+            return brokerPort;
+        }
+
+        public void setBrokerPort(int brokerPort) {
+            this.brokerPort = brokerPort;
+        }
+
+        public String getBrokerName() {
+            return brokerName;
+        }
+
+        public void setBrokerName(String brokerName) {
+            this.brokerName = brokerName;
+        }
+
+        public int getMaxMessagesPerQueue() {
+            return maxMessagesPerQueue;
+        }
+
+        public void setMaxMessagesPerQueue(int maxMessagesPerQueue) {
+            this.maxMessagesPerQueue = maxMessagesPerQueue;
         }
     }
 }

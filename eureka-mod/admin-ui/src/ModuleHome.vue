@@ -55,11 +55,21 @@ const modules = ref([
     metrics: '',
   },
   {
+    id: 'mq',
+    title: '消息队列',
+    desc: 'RocketMQ 兼容内存 Broker，rocketmq-client 直连收发，支持手动发送',
+    icon: Postcard,
+    color: '#67c23a',
+    available: true,
+    status: '运行中',
+    metrics: '',
+  },
+  {
     id: 'http',
     title: 'HTTP 接口调试',
     desc: '快速发起 HTTP 请求、查看响应',
-    icon: Postcard,
-    color: '#67c23a',
+    icon: Document,
+    color: '#e6a23c',
     available: false,
     status: '',
     metrics: '',
@@ -116,6 +126,21 @@ async function refreshEurekaStatus() {
     m.metrics = `${d.totalInstances} 个实例 · ${d.apps.length} 个应用`
   } catch {
     const m = modules.value.find((x) => x.id === 'eureka')!
+    m.status = '已停止'
+    m.metrics = ''
+  }
+  try {
+    const s = await api.mqStatus()
+    const m = modules.value.find((x) => x.id === 'mq')!
+    if (s.started) {
+      m.status = s.retainedMessages && s.retainedMessages > 0 ? '运行中(有消息)' : '运行中'
+      m.metrics = `${s.topicCount ?? 0} 个 Topic · ${s.retainedMessages ?? 0} 条消息`
+    } else {
+      m.status = '已停止'
+      m.metrics = ''
+    }
+  } catch {
+    const m = modules.value.find((x) => x.id === 'mq')!
     m.status = '已停止'
     m.metrics = ''
   }

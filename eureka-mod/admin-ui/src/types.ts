@@ -54,6 +54,58 @@ export interface ManualDefinition {
   metadata: Record<string, string>
 }
 
+export interface MqStatusJson {
+  enabled: boolean
+  started: boolean
+  nameserverPort?: number
+  brokerPort?: number
+  brokerName?: string
+  brokerAddress?: string
+  topicCount?: number
+  retainedMessages?: number
+  consumerGroupCount?: number
+}
+
+export interface MqQueueJson {
+  queueId: number
+  minOffset: number
+  maxOffset: number
+  retained: number
+}
+
+export interface MqGroupOffsetJson {
+  group: string
+  queues: { queueId: number; committed: number; maxOffset: number; backlog: number }[]
+  backlog: number
+}
+
+export interface MqTopicJson {
+  name: string
+  queueCount: number
+  queues: MqQueueJson[]
+  retained: number
+  consumerGroups: MqGroupOffsetJson[]
+  backlog: number
+}
+
+export interface MqMessageJson {
+  queueOffset: number
+  msgId: string
+  tags?: string
+  keys?: string
+  bornTimestamp: number
+  bodyBytes: number
+  body: string
+  properties: Record<string, string>
+}
+
+export interface MqConsumerJson {
+  group: string
+  clientIds: string[]
+  subscriptions: Record<string, string>
+  committedOffsets: Record<string, Record<string, number>>
+}
+
 async function handle<T>(resp: Response): Promise<T> {
   if (!resp.ok) {
     let msg = `HTTP ${resp.status}`
@@ -101,4 +153,27 @@ export const api = {
       `/admin/api/instance/${encodeURIComponent(appName)}/${encodeURIComponent(instanceId)}/status?value=${encodeURIComponent(restoreTo)}`,
       { method: 'DELETE' },
     ).then((r) => handle<{ status: string }>(r)),
+
+  mqStatus: () => fetch('/admin/api/mq/status').then((r) => handle<MqStatusJson>(r)),
+
+  mqTopics: () => fetch('/admin/api/mq/topics').then((r) => handle<MqTopicJson[]>(r)),
+
+  mqSend: (def: { topic: string; tag?: string; key?: string; body: string; queueId?: number }) =>
+    fetch('/admin/api/mq/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(def),
+    }).then((r) => handle<{ msgId: string; queueId: number; queueOffset: number }>(r)),
+
+  mqMessages: (topic: string, queueId: number, limit = 20) =>
+    fetch(
+      `/admin/api/mq/messages?topic=${encodeURIComponent(topic)}&queueId=${queueId}&limit=${limit}`,
+    ).then((r) => handle<MqMessageJson[]>(r)),
+
+  mqConsumers: () => fetch('/admin/api/mq/consumers').then((r) => handle<MqConsumerJson[]>(r)),
+
+  mqClearTopic: (topic: string) =>
+    fetch(`/admin/api/mq/topics/${encodeURIComponent(topic)}`, { method: 'DELETE' }).then((r) =>
+      handle<{ cleared: string }>(r),
+    ),
 }

@@ -84,3 +84,35 @@ check "cancel registration -> 200" 200 "$code"
 echo "----------------------------------------"
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" = 0 ]
+
+# ---- MQ module (RocketMQ-compatible in-memory broker) ----
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/admin/api/mq/status")
+check "mq status -> 200" 200 "$code"
+
+started=$(curl -s "$BASE/admin/api/mq/status" | grep -c '"started":true' || true)
+[ "$started" -gt 0 ] && c=ok || c=down
+check "mq broker started" ok "$c"
+
+msgId=$(curl -s -X POST "$BASE/admin/api/mq/send" -H "Content-Type: application/json" \
+  -d '{"topic":"smoke-mq-topic","tag":"smoke","body":"smoke-body-'$RANDOM'"}' \
+  | sed -n 's/.*"msgId":"\([^"]*\)".*/\1/p')
+[ -n "$msgId" ] && c=ok || c=missing
+check "mq manual send returns msgId ($msgId)" ok "$c"
+
+listed=$(curl -s "$BASE/admin/api/mq/topics" | grep -c '"smoke-mq-topic"' || true)
+[ "$listed" -gt 0 ] && c=ok || c=missing
+check "mq topic listed with offsets" ok "$c"
+
+readable=$(curl -s "$BASE/admin/api/mq/messages?topic=smoke-mq-topic&queueId=0&limit=10" | grep -c "smoke-body" || true)
+# 消息可能被轮询到其它队列，任何队列能读到才算数
+if [ "$readable" -gt 0 ]; then
+  c=ok
+else
+  readable=0
+  for q in 0 1 2 3 4 5 6 7; do
+    n=$(curl -s "$BASE/admin/api/mq/messages?topic=smoke-mq-topic&queueId=$q&limit=10" | grep -c "smoke-body" || true)
+    readable=$((readable+n))
+  done
+  [ "$readable" -gt 0 ] && c=ok || c=missing
+fi
+check "mq message readable via admin" ok "$c"
