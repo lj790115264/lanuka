@@ -25,6 +25,9 @@ import java.util.Map;
 @RequestMapping("/admin/api/mq")
 public class MqAdminController {
 
+    private static final org.slf4j.Logger log =
+            org.slf4j.LoggerFactory.getLogger(MqAdminController.class);
+
     private final MqBrokerBootstrap bootstrap;
 
     public MqAdminController(MqBrokerBootstrap bootstrap) {
@@ -195,6 +198,63 @@ public class MqAdminController {
             return notFound("unknown topic: " + topic);
         }
         Map<String,Object> r = new LinkedHashMap<>(); r.put("cleared", topic); return r;
+    }
+
+    /**
+     * 重新推送一条已保留的消息：按 (topic, queueId, queueOffset) 定位原消息，
+     * 原样重新入队（默认由轮询器重新选队，避免落到没有消费者的队列）。
+     */
+    @PostMapping("/redeliver")
+    public Object redeliver(@RequestBody Map<String, Object> body) {
+        MqBrokerBootstrap.BrokerRuntime rt = requireRuntime();
+        if (rt == null) {
+            return notStarted();
+        }
+        String topic = str(body.get("topic"));
+        String queueIdStr = str(body.get("queueId"));
+        String offsetStr = str(body.get("queueOffset"));
+        if (topic == null || queueIdStr == null || offsetStr == null) {
+            return badRequest("topic, queueId, queueOffset are required");
+        }
+        int queueId;
+        long offset;
+        try {
+            queueId = Integer.parseInt(queueIdStr.trim());
+            offset = Long.parseLong(offsetStr.trim());
+        } catch (NumberFormatException e) {
+            return badRequest("queueId/queueOffset must be numbers");
+        }
+        MqMessage original = rt.broker.getMessage(topic, queueId, offset);
+        if (original == null) {
+            return notFound("message not found (topic=" + topic + ", queue=" + queueId
+                    + ", offset=" + offset + ") - it may have been evicted");
+        }
+
+        // 重投目标队列：body 里可选 targetQueueId，缺省 -1 轮询（落到有消费者的队列）
+        int targetQueueId = -1;
+        String target = str(body.get("targetQueueId"));
+        if (target != null && !target.isEmpty()) {
+            targetQueueId = Integer.parseInt(target.trim());
+        }
+
+        Map<String, String> props = new LinkedHashMap<>(original.properties);
+        props.put("REDELIVERED", "true");
+        props.put("REDELIVERED_FROM_OFFSET", String.valueOf(original.queueOffset));
+
+        MqMessage resent = rt.broker.send(topic, targetQueueId, original.body, original.flag,
+                original.sysFlag, props);
+        resent.reconsumeTimes = original.reconsumeTimes;
+        Map<String, Object> result = new LinkedHashMap<>();
+        Map<String, Object> originalRef = new LinkedHashMap<>();
+        originalRef.put("queueId", original.queueId);
+        originalRef.put("queueOffset", original.queueOffset);
+        result.put("original", originalRef);
+        result.put("msgId", rt.broker.toMsgId(resent));
+        result.put("queueId", resent.queueId);
+        result.put("queueOffset", resent.queueOffset);
+        log.info("[MQ] message redelivered: {}:{} -> {}:{} (new msgId {})",
+                topic, original.queueOffset, topic, resent.queueOffset, result.get("msgId"));
+        return result;
     }
 
     @GetMapping("/consumers")

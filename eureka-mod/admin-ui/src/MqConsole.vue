@@ -91,7 +91,7 @@
         </el-table-column>
         <el-table-column label="操作" width="200" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" @click="openMessages(row.name, 0)">查看消息</el-button>
+            <el-button size="small" @click="openMessages(row)">查看消息</el-button>
             <el-popconfirm
               title="清空该 Topic 所有消息？"
               confirm-button-text="清空"
@@ -170,6 +170,21 @@
         <el-table-column label="消息体" min-width="300">
           <template #default="{ row }">
             <span class="msgbody">{{ row.body }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="110" fixed="right">
+          <template #default="{ row }">
+            <el-popconfirm
+              title="重新推送该消息给订阅方？"
+              confirm-button-text="推送"
+              cancel-button-text="取消"
+              width="220"
+              @confirm="redeliver(row)"
+            >
+              <template #reference>
+                <el-button size="small" type="warning" plain>重新推送</el-button>
+              </template>
+            </el-popconfirm>
           </template>
         </el-table-column>
       </el-table>
@@ -292,9 +307,18 @@ async function doSend() {
   }
 }
 
-function openMessages(topic: string, queueId: number) {
-  msgTopic.value = topic
-  msgQueueId.value = queueId
+function openMessages(row: MqTopicJson) {
+  msgTopic.value = row.name
+  // 默认打开保留消息最多的队列，方便直接看到消息
+  let best = 0
+  let bestRetained = -1
+  for (const q of row.queues) {
+    if (q.retained > bestRetained) {
+      bestRetained = q.retained
+      best = q.queueId
+    }
+  }
+  msgQueueId.value = best
   msgVisible.value = true
   loadMessages()
 }
@@ -314,6 +338,22 @@ async function clearTopic(topic: string) {
   try {
     await api.mqClearTopic(topic)
     ElMessage.success(`已清空 ${topic}`)
+    refreshAll()
+  } catch (e) {
+    ElMessage.error((e as Error).message)
+  }
+}
+
+/** 重新推送单条消息：原样重新入队（轮询选队），订阅方会再次收到 */
+async function redeliver(row: MqMessageJson) {
+  try {
+    const r = await api.mqRedeliver({
+      topic: msgTopic.value,
+      queueId: msgQueueId.value,
+      queueOffset: row.queueOffset,
+    })
+    ElMessage.success(`已重新推送：${r.msgId} (队列 ${r.queueId} @ offset ${r.queueOffset})`)
+    loadMessages()
     refreshAll()
   } catch (e) {
     ElMessage.error((e as Error).message)

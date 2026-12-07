@@ -176,4 +176,13 @@ export const api = {
     fetch(`/admin/api/mq/topics/${encodeURIComponent(topic)}`, { method: 'DELETE' }).then((r) =>
       handle<{ cleared: string }>(r),
     ),
+
+  mqRedeliver: (def: { topic: string; queueId: number; queueOffset: number; targetQueueId?: number }) =>
+    fetch('/admin/api/mq/redeliver', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(def),
+    }).then((r) =>
+      handle<{ msgId: string; queueId: number; queueOffset: number }>(r),
+    ),
 }

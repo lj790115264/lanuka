@@ -102,6 +102,21 @@ public class TopicQueue {
         return new ArrayList<>(all.subList(from, all.size()));
     }
 
+    /** The retained message at an exact logical offset, or null (never stored / evicted). */
+    public synchronized MqMessage findByOffset(long offset) {
+        if (offset < minOffset || offset >= maxOffset) {
+            return null;
+        }
+        long skip = offset - minOffset;
+        int i = 0;
+        for (MqMessage m : retained) {
+            if (i++ == skip) {
+                return m;
+            }
+        }
+        return null;
+    }
+
     public synchronized void clear() {
         retained.clear();
         minOffset = maxOffset;

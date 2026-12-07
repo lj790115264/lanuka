@@ -103,6 +103,16 @@ public class InMemoryMqBroker {
         return true;
     }
 
+    /** The retained message at (topic, queueId, offset); null when unknown or evicted. */
+    public synchronized MqMessage getMessage(String topic, int queueId, long offset) {
+        Map<Integer, TopicQueue> queues = topics.get(topic);
+        if (queues == null) {
+            return null;
+        }
+        TopicQueue queue = queues.get(queueId);
+        return queue == null ? null : queue.findByOffset(offset);
+    }
+
     public synchronized int totalRetainedMessages() {
         int n = 0;
         for (Map<Integer, TopicQueue> queues : topics.values()) {
