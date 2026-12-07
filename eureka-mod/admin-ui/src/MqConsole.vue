@@ -49,12 +49,19 @@
       />
 
       <div class="toolbar">
+        <el-input
+          v-model="filter"
+          placeholder="实时筛选 Topic / 消费组"
+          clearable
+          style="width: 300px"
+          :prefix-icon="Search"
+        />
         <el-button type="primary" :icon="Plus" :disabled="!started" @click="openSend">发送消息</el-button>
         <span class="hint">手动发送走与 rocketmq-client 相同的入队路径，订阅方会正常收到</span>
       </div>
 
       <!-- topics -->
-      <el-table :data="topics" v-loading="loading" row-key="name" stripe>
+      <el-table :data="filteredTopics" v-loading="loading" row-key="name" stripe>
         <el-table-column label="Topic" min-width="200">
           <template #default="{ row }"><b>{{ row.name }}</b></template>
         </el-table-column>
@@ -101,7 +108,7 @@
 
       <!-- consumers -->
       <h3 class="section-title">消费组</h3>
-      <el-table :data="consumers" row-key="group" stripe>
+      <el-table :data="filteredConsumers" row-key="group" stripe>
         <el-table-column label="消费组" min-width="180" prop="group" />
         <el-table-column label="客户端" min-width="220">
           <template #default="{ row }">
@@ -171,9 +178,9 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElNotification } from 'element-plus'
-import { Back, Plus, Refresh } from '@element-plus/icons-vue'
+import { Back, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import {
   api,
   type MqConsumerJson,
@@ -188,7 +195,30 @@ const topics = ref<MqTopicJson[]>([])
 const consumers = ref<MqConsumerJson[]>([])
 const loading = ref(false)
 const autoRefresh = ref(true)
+const filter = ref('')
 let timer: ReturnType<typeof setInterval> | undefined
+
+/** 实时筛选：匹配 Topic 名，或该 Topic 下的消费组名 */
+const filteredTopics = computed(() => {
+  const f = filter.value.trim().toLowerCase()
+  if (!f) return topics.value
+  return topics.value.filter(
+    (t) =>
+      t.name.toLowerCase().includes(f) ||
+      t.consumerGroups.some((g) => g.group.toLowerCase().includes(f)),
+  )
+})
+
+/** 实时筛选：匹配消费组名或其订阅的 Topic 名 */
+const filteredConsumers = computed(() => {
+  const f = filter.value.trim().toLowerCase()
+  if (!f) return consumers.value
+  return consumers.value.filter(
+    (c) =>
+      c.group.toLowerCase().includes(f) ||
+      Object.keys(c.subscriptions).some((t) => t.toLowerCase().includes(f)),
+  )
+})
 
 const sendVisible = ref(false)
 const sending = ref(false)
