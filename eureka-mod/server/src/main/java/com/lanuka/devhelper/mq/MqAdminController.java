@@ -79,7 +79,7 @@ public class MqAdminController {
             }
 
             List<Map<String, Object>> groups = new ArrayList<>();
-            for (String group : rt.broker.getConsumerGroups()) {
+            for (String group : rt.broker.getSubscribedGroups(e.getKey())) {
                 Map<String, Map<Integer, Long>> offsets = rt.broker.getGroupOffsets(group);
                 Map<Integer, Long> committed = offsets.getOrDefault(e.getKey(), new LinkedHashMap<>());
                 if (committed.isEmpty()) {
@@ -201,8 +201,9 @@ public class MqAdminController {
     }
 
     /**
-     * 重新推送一条已保留的消息：按 (topic, queueId, queueOffset) 定位原消息，
-     * 原样重新入队（默认由轮询器重新选队，避免落到没有消费者的队列）。
+     * 重新推送（消费位点重置）：定位到指定消息后，把该 Topic 所有订阅组的提交位点
+     * 重置回此消息的位置，消费者会自动回退并重新消费从这条消息起的所有消息。
+     * 队列中不产生任何新消息。
      */
     @PostMapping("/redeliver")
     public Object redeliver(@RequestBody Map<String, Object> body) {
@@ -229,33 +230,18 @@ public class MqAdminController {
             return notFound("message not found (topic=" + topic + ", queue=" + queueId
                     + ", offset=" + offset + ") - it may have been evicted");
         }
-
-        // 重投目标队列：body 里可选 targetQueueId，缺省 -1 轮询（落到有消费者的队列）
-        int targetQueueId = -1;
-        String target = str(body.get("targetQueueId"));
-        if (target != null && !target.isEmpty()) {
-            targetQueueId = Integer.parseInt(target.trim());
-        }
-
-        Map<String, String> props = new LinkedHashMap<>(original.properties);
-        props.put("REDELIVERED", "true");
-        props.put("REDELIVERED_FROM_OFFSET", String.valueOf(original.queueOffset));
-
-        MqMessage resent = rt.broker.send(topic, targetQueueId, original.body, original.flag,
-                original.sysFlag, props);
-        resent.reconsumeTimes = original.reconsumeTimes;
+        int groups = rt.broker.markOffsetReset(topic, queueId, offset);
         Map<String, Object> result = new LinkedHashMap<>();
-        Map<String, Object> originalRef = new LinkedHashMap<>();
-        originalRef.put("queueId", original.queueId);
-        originalRef.put("queueOffset", original.queueOffset);
-        result.put("original", originalRef);
-        result.put("msgId", rt.broker.toMsgId(resent));
-        result.put("queueId", resent.queueId);
-        result.put("queueOffset", resent.queueOffset);
-        log.info("[MQ] message redelivered: {}:{} -> {}:{} (new msgId {})",
-                topic, original.queueOffset, topic, resent.queueOffset, result.get("msgId"));
+        result.put("topic", topic);
+        result.put("queueId", queueId);
+        result.put("resetToOffset", offset);
+        result.put("affectedConsumerGroups", groups);
+        result.put("note", "消费位点已重置：订阅方将重新消费该队列此消息起的所有消息，队列内不新增消息");
+        log.info("[MQ] offset reset: {} q{} -> {} ({} consumer groups affected)",
+                topic, queueId, offset, groups);
         return result;
     }
+
 
     @GetMapping("/consumers")
     public Object consumers() {

@@ -175,10 +175,10 @@
         <el-table-column label="操作" width="110" fixed="right">
           <template #default="{ row }">
             <el-popconfirm
-              title="重新推送该消息给订阅方？"
-              confirm-button-text="推送"
+              title="重置消费位点：订阅方将重新消费该队列此消息起的所有消息（不新增消息）？"
+              confirm-button-text="重新推送"
               cancel-button-text="取消"
-              width="220"
+              width="300"
               @confirm="redeliver(row)"
             >
               <template #reference>
@@ -344,7 +344,7 @@ async function clearTopic(topic: string) {
   }
 }
 
-/** 重新推送单条消息：原样重新入队（轮询选队），订阅方会再次收到 */
+/** 重新推送单条消息：重置消费位点，订阅方回退重新消费（队列内不新增消息） */
 async function redeliver(row: MqMessageJson) {
   try {
     const r = await api.mqRedeliver({
@@ -352,7 +352,9 @@ async function redeliver(row: MqMessageJson) {
       queueId: msgQueueId.value,
       queueOffset: row.queueOffset,
     })
-    ElMessage.success(`已重新推送：${r.msgId} (队列 ${r.queueId} @ offset ${r.queueOffset})`)
+    ElMessage.success(
+      `位点已重置到 ${r.queueId} 号队列 offset ${r.resetToOffset}，${r.affectedConsumerGroups} 个消费组将重新消费`,
+    )
     loadMessages()
     refreshAll()
   } catch (e) {

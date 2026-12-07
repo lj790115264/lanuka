@@ -176,6 +176,18 @@ public class BrokerHandler {
         String subscription = req.ext("subscription");
         String expressionType = req.ext("expressionType");
 
+        // 位点重置检查：消费者拉取位点超过重置点时，回退它重新消费
+        Long reset = broker.consumeOffsetReset(group, topic, queueId, queueOffset);
+        if (reset != null) {
+            log.info("[MQ-B] offset reset active for {} @{}:{} -> rewind consumer to {}",
+                    topic, group, queueId, reset);
+            Map<Integer, TopicQueue> rq = broker.getOrCreateTopic(topic);
+            TopicQueue rqueue = rq.get(queueId);
+            respondPull(channel, req, PULL_OFFSET_MOVED,
+                    reset, rqueue.getMinOffset(), rqueue.getMaxOffset());
+            return;
+        }
+
         Map<Integer, TopicQueue> queues = broker.getOrCreateTopic(topic);
         TopicQueue queue = queues.get(queueId);
 
@@ -278,6 +290,13 @@ public class BrokerHandler {
         String expressionType = req.ext("expressionType");
 
         try {
+            Long reset = broker.consumeOffsetReset(group, topic, queueId, queueOffset);
+            if (reset != null) {
+                Map<Integer, TopicQueue> rq = broker.getOrCreateTopic(topic);
+                respondPull(pending.channel, req, PULL_OFFSET_MOVED,
+                        reset, rq.get(queueId).getMinOffset(), rq.get(queueId).getMaxOffset());
+                return;
+            }
             Map<Integer, TopicQueue> queues = broker.getOrCreateTopic(topic);
             TopicQueue queue = queues.get(queueId);
             if (queue == null) {

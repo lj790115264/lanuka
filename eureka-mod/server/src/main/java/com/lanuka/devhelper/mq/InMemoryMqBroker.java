@@ -51,6 +51,14 @@ public class InMemoryMqBroker {
     /** commitlog-style physical offset -> message, for CONSUMER_SEND_MSG_BACK lookup */
     private final Map<Long, MqMessage> byPhysicalOffset = new ConcurrentHashMap<>();
 
+    /**
+     * Pending offset resets: "group@topic@queueId" -> resetToOffset.
+     * Set by the admin redeliver action; consumed by the PULL path - when a consumer
+     * pulls BEYOND the reset point we answer PULL_OFFSET_MOVED(21) with the reset
+     * offset, which makes the client rewind its queue and re-consume from there.
+     */
+    private final Map<String, Long> offsetResetMarkers = new ConcurrentHashMap<>();
+
     /** listeners notified (topic, queueId) when a message is appended - wakes long polls */
     private final List<Consumer<String>> appendListeners = new ArrayList<>();
 
@@ -221,6 +229,67 @@ public class InMemoryMqBroker {
         committedOffsets.computeIfAbsent(group, g -> new LinkedHashMap<>())
                 .computeIfAbsent(topic, t -> new LinkedHashMap<>())
                 .put(queueId, commitOffset);
+    }
+
+    // ------------------------------------------------------------------ offset reset (重新推送)
+
+    /**
+     * Marks a pending offset reset for every consumer group of the topic and rewinds
+     * their committed offset. The running consumers get rewound lazily: the next pull
+     * beyond the reset point is answered PULL_OFFSET_MOVED and they re-consume from there.
+     */
+    public synchronized int markOffsetReset(String topic, int queueId, long resetToOffset) {
+        Map<Integer, TopicQueue> queues = topics.get(topic);
+        if (queues == null || !queues.containsKey(queueId)) {
+            return 0;
+        }
+        // 只影响真正订阅了该 Topic 的消费组（心跳上报的订阅表）
+        Set<String> groups = new HashSet<>();
+        consumerSubscriptions.forEach((group, subs) -> {
+            if (subs.containsKey(topic)) {
+                groups.add(group);
+            }
+        });
+        for (String group : groups) {
+            offsetResetMarkers.put(resetKey(group, topic, queueId), resetToOffset);
+            Map<String, Map<Integer, Long>> perTopic = committedOffsets.computeIfAbsent(group,
+                    g -> new LinkedHashMap<>());
+            perTopic.computeIfAbsent(topic, t -> new LinkedHashMap<>()).put(queueId, resetToOffset);
+        }
+        return groups.size();
+    }
+
+    /** 该 Topic 的订阅消费组（心跳上报），用于 UI/API 展示与重投作用域。 */
+    public synchronized Set<String> getSubscribedGroups(String topic) {
+        Set<String> result = new HashSet<>();
+        consumerSubscriptions.forEach((group, subs) -> {
+            if (subs.containsKey(topic)) {
+                result.add(group);
+            }
+        });
+        return result;
+    }
+
+    /**
+     * Called on every PULL from a group/queue: if a reset is pending and the consumer
+     * is pulling beyond the reset point, returns the reset offset (caller answers
+     * PULL_OFFSET_MOVED and the client rewinds). Once the consumer pulls at/before the
+     * reset point the marker is cleared and normal serving resumes.
+     */
+    public synchronized Long consumeOffsetReset(String group, String topic, int queueId, long pulledOffset) {
+        Long marker = offsetResetMarkers.get(resetKey(group, topic, queueId));
+        if (marker == null) {
+            return null;
+        }
+        if (pulledOffset > marker) {
+            return marker;
+        }
+        offsetResetMarkers.remove(resetKey(group, topic, queueId));
+        return null;
+    }
+
+    private static String resetKey(String group, String topic, int queueId) {
+        return group + "@" + topic + "@" + queueId;
     }
 
     /** Returns null when never committed (client falls back to consumeFromWhere). */

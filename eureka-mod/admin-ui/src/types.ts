@@ -177,12 +177,12 @@ export const api = {
       handle<{ cleared: string }>(r),
     ),
 
-  mqRedeliver: (def: { topic: string; queueId: number; queueOffset: number; targetQueueId?: number }) =>
+  mqRedeliver: (def: { topic: string; queueId: number; queueOffset: number }) =>
     fetch('/admin/api/mq/redeliver', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(def),
     }).then((r) =>
-      handle<{ msgId: string; queueId: number; queueOffset: number }>(r),
+      handle<{ topic: string; queueId: number; resetToOffset: number; affectedConsumerGroups: number }>(r),
     ),
 }
