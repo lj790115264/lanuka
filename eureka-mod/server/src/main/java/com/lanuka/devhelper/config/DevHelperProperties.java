@@ -61,6 +61,16 @@ public class DevHelperProperties {
         private String brokerName = "devhelper";
         /** Per-queue retained-message capacity (drop-oldest). */
         private int maxMessagesPerQueue = 10000;
+        /** Read/write queues created per topic (2 keeps small dev setups simple). */
+        private int queueCount = 2;
+
+        public int getQueueCount() {
+            return queueCount;
+        }
+
+        public void setQueueCount(int queueCount) {
+            this.queueCount = queueCount;
+        }
 
         public boolean isEnabled() {
             return enabled;

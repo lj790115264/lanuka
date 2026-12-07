@@ -79,7 +79,7 @@ public class NameServerHandler {
      */
     private String routeJson(String topic) {
         InMemoryMqBroker b = broker;
-        int queues = InMemoryMqBroker.QUEUE_COUNT;
+        int queues = broker.getQueueCount();
         return "{"
                 + "\"queueDatas\":[{"
                 + "\"brokerName\":\"" + b.getBrokerName() + "\","

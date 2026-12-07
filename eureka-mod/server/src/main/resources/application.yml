@@ -51,6 +51,7 @@ devhelper:
     broker-port: 10911
     broker-name: devhelper
     max-messages-per-queue: 10000
+    queue-count: 2
 
 logging:
   level:

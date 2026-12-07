@@ -41,7 +41,7 @@ public class MqBrokerBootstrap {
         }
         try {
             InMemoryMqBroker broker = new InMemoryMqBroker(
-                    cfg.getBrokerName(), cfg.getBrokerPort(), cfg.getMaxMessagesPerQueue());
+                    cfg.getBrokerName(), cfg.getBrokerPort(), cfg.getMaxMessagesPerQueue(), cfg.getQueueCount());
             ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
                 Thread t = new Thread(r, "mq-suspend-timer");
                 t.setDaemon(true);

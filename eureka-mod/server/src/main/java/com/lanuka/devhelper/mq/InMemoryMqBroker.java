@@ -25,12 +25,12 @@ public class InMemoryMqBroker {
 
     private static final Logger log = LoggerFactory.getLogger(InMemoryMqBroker.class);
 
-    public static final int QUEUE_COUNT = 8;
     public static final long MASTER_BROKER_ID = 0L;
 
     private final String brokerName;
     private final int brokerPort;
     private final int maxMessagesPerQueue;
+    private final int queueCount;
 
     /** topic -> (queueId -> TopicQueue) */
     private final Map<String, Map<Integer, TopicQueue>> topics = new ConcurrentHashMap<>();
@@ -54,10 +54,11 @@ public class InMemoryMqBroker {
     /** listeners notified (topic, queueId) when a message is appended - wakes long polls */
     private final List<Consumer<String>> appendListeners = new ArrayList<>();
 
-    public InMemoryMqBroker(String brokerName, int brokerPort, int maxMessagesPerQueue) {
+    public InMemoryMqBroker(String brokerName, int brokerPort, int maxMessagesPerQueue, int queueCount) {
         this.brokerName = brokerName;
         this.brokerPort = brokerPort;
         this.maxMessagesPerQueue = maxMessagesPerQueue;
+        this.queueCount = Math.max(1, queueCount);
         byte[] ip;
         try {
             ip = InetAddress.getByName("127.0.0.1").getAddress(); // 4 bytes
@@ -73,12 +74,16 @@ public class InMemoryMqBroker {
     public synchronized Map<Integer, TopicQueue> getOrCreateTopic(String topic) {
         return topics.computeIfAbsent(topic, t -> {
             Map<Integer, TopicQueue> queues = new LinkedHashMap<>();
-            for (int i = 0; i < QUEUE_COUNT; i++) {
+            for (int i = 0; i < queueCount; i++) {
                 queues.put(i, new TopicQueue(i, maxMessagesPerQueue));
             }
-            log.info("[MQ] topic auto-created: {} ({} queues)", t, QUEUE_COUNT);
+            log.info("[MQ] topic auto-created: {} ({} queues)", t, queueCount);
             return queues;
         });
+    }
+
+    public int getQueueCount() {
+        return queueCount;
     }
 
     public synchronized Map<String, Map<Integer, TopicQueue>> getTopics() {
@@ -124,8 +129,8 @@ public class InMemoryMqBroker {
                                        int flag, int sysFlag, Map<String, String> properties) {
         Map<Integer, TopicQueue> queues = getOrCreateTopic(topic);
         int queueId = requestedQueueId;
-        if (queueId < 0 || queueId >= QUEUE_COUNT) {
-            queueId = (int) (rrQueuePicker.getAndIncrement() % QUEUE_COUNT);
+        if (queueId < 0 || queueId >= queueCount) {
+            queueId = (int) (rrQueuePicker.getAndIncrement() % queueCount);
         }
         MqMessage msg = new MqMessage();
         msg.topic = topic;
