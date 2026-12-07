@@ -61,21 +61,29 @@ public class MqDemoController {
             consumer.setNamesrvAddr(namesrvAddr);
             consumer.subscribe(DEMO_TOPIC, "*");
             consumer.registerMessageListener((MessageListenerConcurrently) (msgs, ctx) -> {
+                boolean anyFail = false;
                 for (MessageExt m : msgs) {
+                    String bodyText = new String(m.getBody() == null ? new byte[0] : m.getBody(), StandardCharsets.UTF_8);
                     Map<String, Object> one = new LinkedHashMap<>();
                     one.put("msgId", m.getMsgId());
                     one.put("topic", m.getTopic());
                     one.put("tags", m.getTags());
                     one.put("queueId", m.getQueueId());
                     one.put("queueOffset", m.getQueueOffset());
-                    one.put("body", new String(m.getBody(), StandardCharsets.UTF_8));
+                    one.put("reconsumeTimes", m.getReconsumeTimes());
+                    one.put("body", bodyText);
                     one.put("receivedAt", new Date().toString());
                     received.addFirst(one);
+                    // 测试钩子：body 以 retry-fail: 开头的消息模拟消费失败，验证重试/死信链路
+                    if (bodyText.startsWith("retry-fail:")) {
+                        anyFail = true;
+                    }
                 }
                 while (received.size() > 50) {
                     received.removeLast();
                 }
-                return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+                return anyFail ? ConsumeConcurrentlyStatus.RECONSUME_LATER
+                        : ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
             });
             consumer.start();
             consumerStarted.set(true);

@@ -48,6 +48,9 @@ public class BrokerHandler {
     public static final int PULL_NOT_FOUND = 19;
     public static final int PULL_OFFSET_MOVED = 21;
 
+    /** RocketMQ 默认最大重试次数，超过后消息进 %DLQ%<group> 死信队列 */
+    private static final int MAX_RECONSUME_TIMES = 16;
+
     /** Cap the actual suspend time so consumers never wait the full 15s for empty queues. */
     private static final long MAX_SUSPEND_MS = 2000;
 
@@ -433,16 +436,33 @@ public class BrokerHandler {
                             original == null ? "message not found by offset" : "group is empty"), null);
             return;
         }
+
+        int newReconsumeTimes = original.reconsumeTimes + 1;
+        int maxRetry = req.extInt("maxReconsumeTimes", 0);
+        if (maxRetry <= 0) {
+            maxRetry = MAX_RECONSUME_TIMES; // RocketMQ default
+        }
+
+        String targetTopic;
+        if (newReconsumeTimes > maxRetry) {
+            // 超过最大重试次数：进死信队列 %DLQ%<group>，终止无限重试
+            targetTopic = "%DLQ%" + group;
+            log.warn("[MQ-B] message {} exceeded max reconsume {} -> dead letter topic {}",
+                    broker.toMsgId(original), maxRetry, targetTopic);
+        } else {
+            targetTopic = "%RETRY%" + group;
+            log.info("[MQ-B] message {} requeued for retry #{} -> {}",
+                    broker.toMsgId(original), newReconsumeTimes, targetTopic);
+        }
+
         Map<String, String> retryProps = new HashMap<>(original.properties);
         retryProps.put("RETRY_TOPIC", original.topic);
         retryProps.put("RETRY_TAG", original.getTag() == null ? "" : original.getTag());
-        retryProps.put("RECONSUME_TIMES", String.valueOf(original.reconsumeTimes + 1));
-        MqMessage retry = broker.send("%RETRY%" + group, 0, original.body, original.flag,
+        retryProps.put("RECONSUME_TIMES", String.valueOf(newReconsumeTimes));
+        MqMessage retry = broker.send(targetTopic, 0, original.body, original.flag,
                 original.sysFlag & ~1, // clear compression bit: stored body is raw
                 retryProps);
-        retry.reconsumeTimes = original.reconsumeTimes + 1;
-        log.info("[MQ-B] message {} requeued for retry #{} -> %RETRY%{}",
-                broker.toMsgId(original), retry.reconsumeTimes, group);
+        retry.reconsumeTimes = newReconsumeTimes;
         RemotingServer.respond(channel, RemotingCommand.simpleResponseTo(req, RESPONSE_SUCCESS), null);
     }
 
