@@ -2,6 +2,7 @@
   <ModuleHome v-if="view === 'home'" @open="openModule" />
   <EurekaConsole v-else-if="view === 'eureka'" />
   <MqConsole v-else-if="view === 'mq'" />
+  <JobConsole v-else-if="view === 'job'" />
 </template>
 
 <script setup lang="ts">
@@ -9,9 +10,10 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import ModuleHome from './ModuleHome.vue'
 import EurekaConsole from './EurekaConsole.vue'
 import MqConsole from './MqConsole.vue'
+import JobConsole from './JobConsole.vue'
 
 // Minimal hash routing: #/ = module home, #/<module> = module console.
-const KNOWN = ['eureka', 'mq']
+const KNOWN = ['eureka', 'mq', 'job']
 const view = ref(knownView(location.hash))
 
 function knownView(hash: string): string {

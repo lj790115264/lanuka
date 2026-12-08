@@ -37,6 +37,12 @@
             <artifactId>rocketmq-client</artifactId>
             <version>5.0.0</version>
         </dependency>
+        <!-- DevHelper JOB module verification: vanilla official executor -->
+        <dependency>
+            <groupId>com.xuxueli</groupId>
+            <artifactId>xxl-job-core</artifactId>
+            <version>2.3.0</version>
+        </dependency>
     </dependencies>
 
     <build>

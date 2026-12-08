@@ -106,6 +106,56 @@ export interface MqConsumerJson {
   committedOffsets: Record<string, Record<string, number>>
 }
 
+export interface JobStatusJson {
+  enabled: boolean
+  appCount: number
+  addressCount: number
+  todayTriggers: number
+  todaySuccess: number
+  todayFailed: number
+}
+
+export interface JobAddressJson {
+  address: string
+  lastHeartbeat: number
+  alive: boolean
+}
+
+export interface JobAppJson {
+  appname: string
+  addresses: JobAddressJson[]
+}
+
+export type JobLogStatus = 'running' | 'success' | 'failed' | 'trigger-failed'
+
+export interface JobLogJson {
+  logId: number
+  appname: string
+  address: string
+  executorHandler: string
+  executorParams: string
+  blockStrategy: string
+  executorTimeout: number
+  triggerTime: number
+  triggerCode: number
+  triggerMsg: string
+  handleTime: number
+  handleCode: number
+  handleMsg: string
+  status: JobLogStatus
+}
+
+export interface JobLogDetailJson {
+  logId: number
+  fromLineNum: number
+  toLineNum: number
+  logContent: string
+  isEnd: boolean
+  ended: boolean
+  handleCode: number
+  handleMsg: string
+}
+
 async function handle<T>(resp: Response): Promise<T> {
   if (!resp.ok) {
     let msg = `HTTP ${resp.status}`
@@ -184,5 +234,35 @@ export const api = {
       body: JSON.stringify(def),
     }).then((r) =>
       handle<{ topic: string; queueId: number; resetToOffset: number; affectedConsumerGroups: number }>(r),
+    ),
+
+  jobStatus: () => fetch('/admin/api/job/status').then((r) => handle<JobStatusJson>(r)),
+
+  jobApps: () => fetch('/admin/api/job/apps').then((r) => handle<JobAppJson[]>(r)),
+
+  jobTrigger: (def: {
+    appname: string
+    address?: string
+    executorHandler: string
+    executorParams?: string
+    blockStrategy?: string
+    timeoutSeconds?: number
+  }) =>
+    fetch('/admin/api/job/trigger', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(def),
+    }).then((r) => handle<JobLogJson>(r)),
+
+  jobLogs: (limit = 200) => fetch(`/admin/api/job/logs?limit=${limit}`).then((r) => handle<JobLogJson[]>(r)),
+
+  jobKill: (logId: number) =>
+    fetch(`/admin/api/job/logs/${logId}/kill`, { method: 'POST' }).then((r) =>
+      handle<{ logId: number; killed: boolean; msg?: string }>(r),
+    ),
+
+  jobLogDetail: (logId: number, fromLineNum = 1) =>
+    fetch(`/admin/api/job/logs/${logId}/log-detail?fromLineNum=${fromLineNum}`).then((r) =>
+      handle<JobLogDetailJson>(r),
     ),
 }

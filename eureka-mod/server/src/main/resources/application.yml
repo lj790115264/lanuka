@@ -52,6 +52,15 @@ devhelper:
     broker-name: devhelper
     max-messages-per-queue: 10000
     queue-count: 2
+  job:
+    # XXL-Job 2.3.0 兼容手动调度中心（DevHelper 任务调度模块）。
+    # 应用侧引入官方 xxl-job-core:2.3.0，把 xxl.job.admin.addresses 指向本服务即可注册。
+    # 纯内存：执行器列表/触发记录重启即清空。
+    enabled: true
+    # 与执行器 xxl.job.accessToken 保持一致；任意一侧为空则该侧不做校验（官方语义）
+    access-token: ""
+    max-log-entries: 500
+    http-timeout-ms: 5000
 
 logging:
   level:

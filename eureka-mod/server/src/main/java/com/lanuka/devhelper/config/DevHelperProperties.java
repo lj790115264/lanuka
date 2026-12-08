@@ -22,6 +22,8 @@ public class DevHelperProperties {
 
     private final Mq mq = new Mq();
 
+    private final Job job = new Job();
+
     public String getDataDir() {
         return dataDir;
     }
@@ -36,6 +38,10 @@ public class DevHelperProperties {
 
     public Mq getMq() {
         return mq;
+    }
+
+    public Job getJob() {
+        return job;
     }
 
     public static class Admin {
@@ -110,6 +116,52 @@ public class DevHelperProperties {
 
         public void setMaxMessagesPerQueue(int maxMessagesPerQueue) {
             this.maxMessagesPerQueue = maxMessagesPerQueue;
+        }
+    }
+
+    public static class Job {
+        /** Master switch for the embedded XXL-Job-compatible manual scheduler. */
+        private boolean enabled = true;
+        /**
+         * Remoting token shared with executors; must equal the executor's xxl.job.accessToken.
+         * Empty on either side disables that side's token check (official 2.3.0 semantics).
+         */
+        private String accessToken = "";
+        /** Max retained manual-trigger records in memory (drop-oldest). */
+        private int maxLogEntries = 500;
+        /** Read timeout for admin -> executor HTTP calls (registry beats are separate). */
+        private int httpTimeoutMs = 5000;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public String getAccessToken() {
+            return accessToken;
+        }
+
+        public void setAccessToken(String accessToken) {
+            this.accessToken = accessToken;
+        }
+
+        public int getMaxLogEntries() {
+            return maxLogEntries;
+        }
+
+        public void setMaxLogEntries(int maxLogEntries) {
+            this.maxLogEntries = maxLogEntries;
+        }
+
+        public int getHttpTimeoutMs() {
+            return httpTimeoutMs;
+        }
+
+        public void setHttpTimeoutMs(int httpTimeoutMs) {
+            this.httpTimeoutMs = httpTimeoutMs;
         }
     }
 }

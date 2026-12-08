@@ -38,6 +38,7 @@ import {
   MagicStick,
   Postcard,
   Tickets,
+  Timer,
 } from '@element-plus/icons-vue'
 import { api } from './types'
 
@@ -60,6 +61,16 @@ const modules = ref([
     desc: 'RocketMQ 兼容内存 Broker，rocketmq-client 直连收发，支持手动发送',
     icon: Postcard,
     color: '#67c23a',
+    available: true,
+    status: '运行中',
+    metrics: '',
+  },
+  {
+    id: 'job',
+    title: '任务调度',
+    desc: 'XXL-Job 2.3.0 兼容手动调度中心，执行器自动注册，带参数手动触发',
+    icon: Timer,
+    color: '#e6a23c',
     available: true,
     status: '运行中',
     metrics: '',
@@ -141,6 +152,21 @@ async function refreshEurekaStatus() {
     }
   } catch {
     const m = modules.value.find((x) => x.id === 'mq')!
+    m.status = '已停止'
+    m.metrics = ''
+  }
+  try {
+    const s = await api.jobStatus()
+    const m = modules.value.find((x) => x.id === 'job')!
+    if (s.enabled) {
+      m.status = s.appCount > 0 ? `运行中(${s.appCount} 个执行器)` : '运行中'
+      m.metrics = `${s.appCount} 个应用 · ${s.addressCount} 个地址`
+    } else {
+      m.status = '已禁用'
+      m.metrics = ''
+    }
+  } catch {
+    const m = modules.value.find((x) => x.id === 'job')!
     m.status = '已停止'
     m.metrics = ''
   }

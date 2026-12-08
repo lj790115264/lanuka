@@ -116,3 +116,46 @@ else
   [ "$readable" -gt 0 ] && c=ok || c=missing
 fi
 check "mq message readable via admin" ok "$c"
+
+# ---- JOB module (XXL-Job 2.3.0-compatible manual scheduler) ----
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/admin/api/job/status")
+check "job status -> 200" 200 "$code"
+
+enabled=$(curl -s "$BASE/admin/api/job/status" | grep -c '"enabled":true' || true)
+[ "$enabled" -gt 0 ] && c=ok || c=off
+check "job module enabled" ok "$c"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/registry" \
+  -H "Content-Type: application/json;charset=UTF-8" \
+  -d '{"registryGroup":"EXECUTOR","registryKey":"smoke-job-app","registryValue":"http://10.9.9.11:9999/"}')
+check "executor /api/registry -> 200" 200 "$code"
+
+retcode=$(curl -s -X POST "$BASE/api/registry" \
+  -H "Content-Type: application/json;charset=UTF-8" \
+  -d '{"registryGroup":"EXECUTOR","registryKey":"smoke-job-app","registryValue":"http://10.9.9.11:9999/"}' \
+  | grep -c '"code":200' || true)
+[ "$retcode" -gt 0 ] && c=ok || c=missing
+check "registry response ReturnT code=200" ok "$c"
+
+listed=$(curl -s "$BASE/admin/api/job/apps" | grep -c '"smoke-job-app"' || true)
+[ "$listed" -gt 0 ] && c=ok || c=missing
+check "job apps contains smoke-job-app" ok "$c"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/admin/api/job/trigger" \
+  -H "Content-Type: application/json" \
+  -d '{"appname":"no-such-job-app","executorHandler":"demoJobHandler"}')
+check "trigger unknown app -> 400" 400 "$code"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/callback" \
+  -H "Content-Type: application/json;charset=UTF-8" \
+  -d '[{"logId":999999,"logDateTim":1700000000000,"handleCode":200,"handleMsg":"smoke"}]')
+check "executor /api/callback -> 200" 200 "$code"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/registryRemove" \
+  -H "Content-Type: application/json;charset=UTF-8" \
+  -d '{"registryGroup":"EXECUTOR","registryKey":"smoke-job-app","registryValue":"http://10.9.9.11:9999/"}')
+check "executor /api/registryRemove -> 200" 200 "$code"
+
+listed=$(curl -s "$BASE/admin/api/job/apps" | grep -c '"smoke-job-app"' || true)
+[ "$listed" = 0 ] && c=ok || c=still-there
+check "job apps no longer contains smoke-job-app" ok "$c"

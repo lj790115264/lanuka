@@ -15,3 +15,15 @@ eureka:
     prefer-ip-address: true
     lease-renewal-interval-in-seconds: 10
     lease-expiration-duration-in-seconds: 30
+
+xxl:
+  job:
+    # DevHelper JOB module: point the official executor at the embedded scheduler
+    admin:
+      addresses: ${XXL_ADMIN:http://localhost:8761}
+    accessToken: ${XXL_TOKEN:}
+    executor:
+      appname: devhelper-demo
+      port: 9999
+      logpath: ./logs/xxl-job
+      logretentiondays: 7

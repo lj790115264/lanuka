@@ -1,4 +1,4 @@
-# DevHelper — 开发辅助工具箱（集成魔改版 Eureka 注册中心 + RocketMQ 兼容内存队列）
+# DevHelper — 开发辅助工具箱（注册中心 + 消息队列 + 任务调度）
 
 多模块开发辅助工具（首页 `/#/` 模块卡片，点击进入各模块）。
 
@@ -13,9 +13,9 @@
 
 ```
 eureka-mod/
-├── server/         Eureka 服务端 + 手动服务注入 + Admin API（JDK 8, Boot 2.7.18, Cloud 2021.0.9）
+├── server/         Eureka 服务端 + 手动服务注入 + MQ/JOB 模块 + Admin API（JDK 8, Boot 2.7.18, Cloud 2021.0.9）
 ├── admin-ui/       Vue 3 + Vite + TS + Element Plus 管理界面（构建产物进 server 静态资源）
-├── sample-client/  验证用 Spring Cloud 应用（eureka-client + openfeign + loadbalancer）
+├── sample-client/  验证用 Spring Cloud 应用（eureka-client + openfeign + rocketmq-client + xxl-job-core）
 ├── desktop/        Tauri 2 桌面壳（Java 作为子进程，端口就绪后导航到管理页）
 └── scripts/        smoke.sh 协议冒烟测试
 ```
@@ -43,6 +43,29 @@ producer.send(new Message("dev-demo-topic", "TAG", "hello".getBytes()));
 验证：sample-client 内置 `rocketmq-client:5.0.0` 真客户端（`/mq-demo/send`、`/mq-demo/received`、`/mq-demo/status`），端到端收发实测通过。
 
 
+## 模块三：任务调度（XXL-Job 2.3.0 兼容手动调度中心）
+
+内嵌的手动版 XXL-Job 调度中心，**官方 `xxl-job-core:2.3.0` 执行器 jar 直连注册**（协议 100% 兼容：/api/registry 心跳、/run 触发、/api/callback 回调、/log 日志、/kill 终止），不带定时 cron——所有执行都由控制台手动发起，适合联调时随时触发一次任务。
+
+```java
+// 应用侧零适配：官方 XxlJobSpringExecutor，admin 地址指向 DevHelper 即可
+XxlJobSpringExecutor executor = new XxlJobSpringExecutor();
+executor.setAdminAddresses("http://localhost:8761");
+executor.setAppname("your-executor-app");
+executor.setPort(9999);
+```
+
+- 执行器自动注册：30s 心跳，90s 无心跳自动判死；停机自动 registryRemove
+- 控制台 JOB 页（`#/job`）：在线应用/地址、**带参数手动触发**（选择应用与地址、JobHandler 历史联想、阻塞策略、超时秒数）、触发记录（调度结果 + 执行回调结果）、执行日志滚动查看（2s 跟随）、运行中任务一键终止、单条重试
+- jobId=logId：每次手动触发独立 JobThread，执行器侧空闲 ~90s 自动回收，无泄漏
+- 纯内存：执行器列表/触发记录重启清空（保留最近 500 条触发记录）
+- Admin API（前缀 `/admin/api/job`）：`GET /status`、`GET /apps`、`POST /trigger`、`GET /logs`、`POST /logs/{logId}/kill`、`GET /logs/{logId}/log-detail?fromLineNum=`
+- 执行器协议面（`/api/registry`、`/api/registryRemove`、`/api/callback`）与官方调度中心等价，与主服务共用 8761 端口，兼容官方部署惯例的 `/xxl-job-admin` 路径前缀
+- 配置：`devhelper.job.enabled`（默认 true）、`access-token`（与执行器 `xxl.job.accessToken` 一致，两侧均空则不校验）、`max-log-entries`、`http-timeout-ms`
+
+验证：sample-client 内置官方 `xxl-job-core:2.3.0` 真执行器（appname `devhelper-demo`，端口 9999，含 `demoJobHandler` 参数回显 / `demoSlowJobHandler` 慢任务 / `demoFailJobHandler` 失败样例），注册、触发、回调、日志、终止全链路实测通过。
+
+
 ## 快速开始
 
 ```bash
@@ -65,6 +88,8 @@ java -jar sample-client/target/sample-client.jar
 # http://localhost:18090/services        发现到的服务列表
 # http://localhost:18090/feign-ping      Feign 按服务名调用手动服务 echo-svc
 # http://localhost:18090/call/ECHO-SVC   LoadBalancer 按名调用（服务名可变）
+# xxl-job 演示执行器随启动自动注册到 DevHelper（appname=devhelper-demo，端口 9999）
+#   在 JOB 控制台选择该应用，触发 demoJobHandler / demoSlowJobHandler / demoFailJobHandler
 ```
 
 桌面壳：
@@ -181,8 +206,25 @@ eureka:
 ## 冒烟测试
 
 ```bash
-bash scripts/smoke.sh    # 17 项断言：注册204/心跳200/未知404/delta/apps__hashcode/XML/手动服务/状态覆盖…
+bash scripts/smoke.sh    # Eureka 协议 + MQ + JOB 全链路断言
 ```
+
+## XXL-Job 执行器接入（与接入原生 xxl-job-admin 完全一致）
+
+```yaml
+xxl:
+  job:
+    admin:
+      addresses: http://localhost:8761   # 指向 DevHelper（/xxl-job-admin 后缀兼容，两种写法都行）
+    accessToken: ""                      # 与 devhelper.job.access-token 一致；两侧均空则不校验
+    executor:
+      appname: your-executor-app
+      port: 9999
+      logpath: /data/applogs/xxl-job
+      logretentiondays: 7
+```
+
+- handler 照常写 `@XxlJob("name")`；调度中心无定时器，触发全部来自 JOB 控制台（handler 名不上报协议，控制台手输 + 历史联想）
 
 ## 实现要点（为什么兼容性是「免费」的）
 
