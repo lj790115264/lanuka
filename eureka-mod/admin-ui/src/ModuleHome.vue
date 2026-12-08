@@ -32,6 +32,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import {
+  Coin,
   Connection,
   DataAnalysis,
   Document,
@@ -71,6 +72,16 @@ const modules = ref([
     desc: 'XXL-Job 2.3.0 兼容手动调度中心，执行器自动注册，带参数手动触发',
     icon: Timer,
     color: '#e6a23c',
+    available: true,
+    status: '运行中',
+    metrics: '',
+  },
+  {
+    id: 'es',
+    title: 'ES 服务端',
+    desc: 'Elasticsearch 5.6 兼容本地服务端，rest-high-level-client 直连调试，支持从数据库全量同步',
+    icon: Coin,
+    color: '#f2c037',
     available: true,
     status: '运行中',
     metrics: '',
@@ -167,6 +178,21 @@ async function refreshEurekaStatus() {
     }
   } catch {
     const m = modules.value.find((x) => x.id === 'job')!
+    m.status = '已停止'
+    m.metrics = ''
+  }
+  try {
+    const s = await api.esStatus()
+    const m = modules.value.find((x) => x.id === 'es')!
+    if (s.started) {
+      m.status = '运行中'
+      m.metrics = `${s.indexCount} 个索引 · ${s.docCount} 个文档 · 端口 ${s.httpPort}`
+    } else {
+      m.status = s.enabled ? '已停止' : '已禁用'
+      m.metrics = ''
+    }
+  } catch {
+    const m = modules.value.find((x) => x.id === 'es')!
     m.status = '已停止'
     m.metrics = ''
   }

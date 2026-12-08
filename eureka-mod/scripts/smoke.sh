@@ -159,3 +159,55 @@ check "executor /api/registryRemove -> 200" 200 "$code"
 listed=$(curl -s "$BASE/admin/api/job/apps" | grep -c '"smoke-job-app"' || true)
 [ "$listed" = 0 ] && c=ok || c=still-there
 check "job apps no longer contains smoke-job-app" ok "$c"
+
+# ---- ES module (devhelper ES on port 9200) ----
+ES="${ES:-http://localhost:9200}"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' "$ES/")
+check "GET / -> 200" 200 "$code"
+version=$(curl -s "$ES/" | grep -c '"number":"5.6.1"' || true)
+[ "$version" -gt 0 ] && c=ok || c=missing
+check "info version 5.6.1" ok "$c"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$ES/smoke-es" \
+  -H "Content-Type: application/json" -d '{"mappings":{"doc":{"properties":{"status":{"type":"keyword"}}}}}')
+check "PUT /smoke-es -> 200" 200 "$code"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$ES/smoke-es/doc/1?op_type=create" \
+  -H "Content-Type: application/json" -d '{"status":"PAID","amount":10}')
+check "index doc create -> 201" 201 "$code"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$ES/smoke-es/doc/1?op_type=create" \
+  -H "Content-Type: application/json" -d '{"status":"PAID","amount":10}')
+check "index doc create conflict -> 409" 409 "$code"
+
+found=$(curl -s "$ES/smoke-es/doc/1" | grep -c '"found":true' || true)
+[ "$found" -gt 0 ] && c=ok || c=missing
+check "get doc found" ok "$c"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' "$ES/smoke-es/doc/nope")
+check "get missing doc -> 404" 404 "$code"
+
+total=$(curl -s -X POST "$ES/smoke-es/_search" -H "Content-Type: application/json" \
+  -d '{"query":{"term":{"status":"PAID"}}}' | grep -c '"total":1' || true)
+[ "$total" -gt 0 ] && c=ok || c=missing
+check "search term query total=1" ok "$c"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$ES/_bulk" \
+  -H "Content-Type: application/x-ndjson" --data-binary \
+  $'{"update":{"_index":"smoke-es","_type":"doc","_id":"1"}}\n{"doc":{"amount":99}}\n')
+check "bulk update -> 200" 200 "$code"
+
+amount=$(curl -s "$ES/smoke-es/doc/1" | grep -c '"amount":99' || true)
+[ "$amount" -gt 0 ] && c=ok || c=missing
+check "bulk updated amount=99" ok "$c"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$ES/smoke-es")
+check "DELETE /smoke-es -> 200" 200 "$code"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/admin/api/es/status")
+check "admin es status -> 200" 200 "$code"
+
+echo
+echo "smoke: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

@@ -156,6 +156,77 @@ export interface JobLogDetailJson {
   handleMsg: string
 }
 
+// ------------------------------------------------------------- ES module
+
+export interface EsStatusJson {
+  enabled: boolean
+  started: boolean
+  httpPort: number
+  clusterName: string
+  indexCount: number
+  docCount: number
+  syncRunning: boolean
+}
+
+export interface EsIndexJson {
+  name: string
+  docCount: number
+  createdAt: number
+  types: string[]
+}
+
+export interface EsIndexDetailJson {
+  name: string
+  docCount: number
+  createdAt: number
+  settings: Record<string, unknown>
+  mappings: Record<string, unknown>
+}
+
+export interface EsDocsPageJson {
+  total: number
+  from: number
+  docs: { _id: string; _type: string; _version: number; _source: Record<string, unknown> }[]
+}
+
+export interface EsDatasourceJson {
+  id: string
+  type: string
+  name: string
+  jdbcUrl: string
+  username: string
+  createdAt: number
+}
+
+export interface EsTaskJson {
+  id: string
+  name: string
+  taskType: string
+  tableName: string
+  whereClause: string
+  datasourceId: string
+  datasourceName: string
+  sql: string
+  targetIndex: string
+  targetType: string
+  idColumn: string
+  fieldMapping: Record<string, string>
+  lowercaseFields: boolean
+  clearBeforeRun: boolean
+  createdAt: number
+}
+
+export interface EsRunJson {
+  id: string
+  taskId: string
+  taskName: string
+  startTime: number
+  endTime: number
+  status: string
+  synced: number
+  error?: string
+}
+
 async function handle<T>(resp: Response): Promise<T> {
   if (!resp.ok) {
     let msg = `HTTP ${resp.status}`
@@ -265,4 +336,111 @@ export const api = {
     fetch(`/admin/api/job/logs/${logId}/log-detail?fromLineNum=${fromLineNum}`).then((r) =>
       handle<JobLogDetailJson>(r),
     ),
+
+  esStatus: () => fetch('/admin/api/es/status').then((r) => handle<EsStatusJson>(r)),
+
+  esIndices: () => fetch('/admin/api/es/indices').then((r) => handle<EsIndexJson[]>(r)),
+
+  esIndexDetail: (name: string) =>
+    fetch(`/admin/api/es/indices/${encodeURIComponent(name)}`).then((r) => handle<EsIndexDetailJson>(r)),
+
+  esCreateIndex: (name: string, settings: Record<string, unknown>, mappings: Record<string, unknown>) =>
+    fetch(`/admin/api/es/indices/${encodeURIComponent(name)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ settings, mappings }),
+    }).then((r) => handle<{ created: string }>(r)),
+
+  esDeleteIndex: (name: string) =>
+    fetch(`/admin/api/es/indices/${encodeURIComponent(name)}`, { method: 'DELETE' }).then((r) =>
+      handle<{ deleted: string }>(r),
+    ),
+
+  esDocs: (name: string, from = 0, size = 20) =>
+    fetch(
+      `/admin/api/es/indices/${encodeURIComponent(name)}/docs?from=${from}&size=${size}`,
+    ).then((r) => handle<EsDocsPageJson>(r)),
+
+  esPutDoc: (name: string, id: string, source: Record<string, unknown>) =>
+    fetch(`/admin/api/es/indices/${encodeURIComponent(name)}/docs/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(source),
+    }).then((r) => handle<{ _id: string; _version: number; created: boolean }>(r)),
+
+  esDeleteDoc: (name: string, id: string) =>
+    fetch(`/admin/api/es/indices/${encodeURIComponent(name)}/docs/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }).then((r) => handle<{ _id: string; found: boolean }>(r)),
+
+  esSearch: (name: string, body: Record<string, unknown>) =>
+    fetch(`/admin/api/es/indices/${encodeURIComponent(name)}/search`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }).then((r) => handle<Record<string, unknown>>(r)),
+
+  esDatasources: () => fetch('/admin/api/es/sync/datasources').then((r) => handle<EsDatasourceJson[]>(r)),
+
+  esSaveDatasource: (def: { type: string; name: string; jdbcUrl: string; username: string; password: string }) =>
+    fetch('/admin/api/es/sync/datasources', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(def),
+    }).then((r) => handle<{ id: string }>(r)),
+
+  esUpdateDatasource: (
+    id: string,
+    def: { type: string; name: string; jdbcUrl: string; username: string; password: string },
+  ) =>
+    fetch(`/admin/api/es/sync/datasources/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(def),
+    }).then((r) => handle<{ updated: string }>(r)),
+
+  esDeleteDatasource: (id: string) =>
+    fetch(`/admin/api/es/sync/datasources/${encodeURIComponent(id)}`, { method: 'DELETE' }).then((r) =>
+      handle<{ deleted: string }>(r),
+    ),
+
+  esTestDatasource: (id: string) =>
+    fetch(`/admin/api/es/sync/datasources/${encodeURIComponent(id)}/test`, { method: 'POST' }).then((r) =>
+      handle<{ ok: boolean; message: string }>(r),
+    ),
+
+  esTasks: () => fetch('/admin/api/es/sync/tasks').then((r) => handle<EsTaskJson[]>(r)),
+
+  esSaveTask: (def: Record<string, unknown>) =>
+    fetch('/admin/api/es/sync/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(def),
+    }).then((r) => handle<{ id: string }>(r)),
+
+  esUpdateTask: (id: string, def: Record<string, unknown>) =>
+    fetch(`/admin/api/es/sync/tasks/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(def),
+    }).then((r) => handle<{ updated: string }>(r)),
+
+  esDeleteTask: (id: string) =>
+    fetch(`/admin/api/es/sync/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' }).then((r) =>
+      handle<{ deleted: string }>(r),
+    ),
+
+  esRunTask: (id: string) =>
+    fetch(`/admin/api/es/sync/tasks/${encodeURIComponent(id)}/run`, { method: 'POST' }).then((r) =>
+      handle<{ runId: string; status: string }>(r),
+    ),
+
+  esTableColumns: (datasourceId: string, tableName: string) =>
+    fetch(`/admin/api/es/sync/datasources/${encodeURIComponent(datasourceId)}/table-columns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tableName }),
+    }).then((r) => handle<{ name: string; type: string }[]>(r)),
+
+  esRuns: (limit = 20) => fetch(`/admin/api/es/sync/runs?limit=${limit}`).then((r) => handle<EsRunJson[]>(r)),
 }

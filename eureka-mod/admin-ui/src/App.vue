@@ -3,6 +3,7 @@
   <EurekaConsole v-else-if="view === 'eureka'" />
   <MqConsole v-else-if="view === 'mq'" />
   <JobConsole v-else-if="view === 'job'" />
+  <EsConsole v-else-if="view === 'es'" />
 </template>
 
 <script setup lang="ts">
@@ -11,9 +12,10 @@ import ModuleHome from './ModuleHome.vue'
 import EurekaConsole from './EurekaConsole.vue'
 import MqConsole from './MqConsole.vue'
 import JobConsole from './JobConsole.vue'
+import EsConsole from './EsConsole.vue'
 
 // Minimal hash routing: #/ = module home, #/<module> = module console.
-const KNOWN = ['eureka', 'mq', 'job']
+const KNOWN = ['eureka', 'mq', 'job', 'es']
 const view = ref(knownView(location.hash))
 
 function knownView(hash: string): string {

@@ -43,6 +43,24 @@
             <artifactId>xxl-job-core</artifactId>
             <version>2.3.0</version>
         </dependency>
+        <!-- DevHelper ES module verification: the exact client line-of-business apps run.
+             The core and rest-client artifacts are pinned explicitly because the
+             Boot 2.7 BOM would otherwise arbitrate them up to 7.17.x. -->
+        <dependency>
+            <groupId>org.elasticsearch</groupId>
+            <artifactId>elasticsearch</artifactId>
+            <version>5.6.1</version>
+        </dependency>
+        <dependency>
+            <groupId>org.elasticsearch.client</groupId>
+            <artifactId>elasticsearch-rest-client</artifactId>
+            <version>5.6.1</version>
+        </dependency>
+        <dependency>
+            <groupId>org.elasticsearch.client</groupId>
+            <artifactId>elasticsearch-rest-high-level-client</artifactId>
+            <version>5.6.1</version>
+        </dependency>
     </dependencies>
 
     <build>

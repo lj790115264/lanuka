@@ -61,6 +61,16 @@ devhelper:
     access-token: ""
     max-log-entries: 500
     http-timeout-ms: 5000
+  es:
+    # 本地 Elasticsearch 5.6 兼容服务端（DevHelper ES 模块）。
+    # 应用侧引入 elasticsearch-rest-high-level-client:5.6.x，指向 http://localhost:${http-port} 即可。
+    # 索引与文档持久化到 {devhelper.data-dir}/es/indices/*.json，重启不丢。
+    enabled: true
+    http-port: 9200
+    cluster-name: devhelper-es
+    # scroll 游标默认存活时间（客户端可用 ?scroll=1m 覆盖）
+    scroll-ttl-seconds: 60
+    max-scroll-contexts: 100
 
 logging:
   level:

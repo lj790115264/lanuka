@@ -24,6 +24,8 @@ public class DevHelperProperties {
 
     private final Job job = new Job();
 
+    private final Es es = new Es();
+
     public String getDataDir() {
         return dataDir;
     }
@@ -42,6 +44,10 @@ public class DevHelperProperties {
 
     public Job getJob() {
         return job;
+    }
+
+    public Es getEs() {
+        return es;
     }
 
     public static class Admin {
@@ -162,6 +168,59 @@ public class DevHelperProperties {
 
         public void setHttpTimeoutMs(int httpTimeoutMs) {
             this.httpTimeoutMs = httpTimeoutMs;
+        }
+    }
+
+    public static class Es {
+        /** Master switch for the embedded Elasticsearch-5.6-compatible server. */
+        private boolean enabled = true;
+        /** HTTP port: point elasticsearch-rest-high-level-client 5.6.x at this address. */
+        private int httpPort = 9200;
+        /** Reported in GET / (MainResponse) and cluster health. */
+        private String clusterName = "devhelper-es";
+        /** Default TTL for scroll contexts; clients may override per request (?scroll=1m). */
+        private int scrollTtlSeconds = 60;
+        /** Max live scroll contexts (drop-oldest). */
+        private int maxScrollContexts = 100;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public int getHttpPort() {
+            return httpPort;
+        }
+
+        public void setHttpPort(int httpPort) {
+            this.httpPort = httpPort;
+        }
+
+        public String getClusterName() {
+            return clusterName;
+        }
+
+        public void setClusterName(String clusterName) {
+            this.clusterName = clusterName;
+        }
+
+        public int getScrollTtlSeconds() {
+            return scrollTtlSeconds;
+        }
+
+        public void setScrollTtlSeconds(int scrollTtlSeconds) {
+            this.scrollTtlSeconds = scrollTtlSeconds;
+        }
+
+        public int getMaxScrollContexts() {
+            return maxScrollContexts;
+        }
+
+        public void setMaxScrollContexts(int maxScrollContexts) {
+            this.maxScrollContexts = maxScrollContexts;
         }
     }
 }

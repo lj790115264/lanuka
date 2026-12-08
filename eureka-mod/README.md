@@ -66,6 +66,31 @@ executor.setPort(9999);
 验证：sample-client 内置官方 `xxl-job-core:2.3.0` 真执行器（appname `devhelper-demo`，端口 9999，含 `demoJobHandler` 参数回显 / `demoSlowJobHandler` 慢任务 / `demoFailJobHandler` 失败样例），注册、触发、回调、日志、终止全链路实测通过。
 
 
+## 模块四：ES 服务端（Elasticsearch 5.6 兼容本地服务端）
+
+内嵌的本地 Elasticsearch 5.6 兼容服务端（HTTP 9200，Netty 实现 REST 子集），**官方 `elasticsearch-rest-high-level-client:5.6.1` jar 直连调试**，索引与文档持久化到 `{data-dir}/es/indices/*.json`，重启不丢；支持从 OceanBase（MySQL 协议）/ MySQL **手动全量同步**表数据到本地索引。
+
+```java
+// 应用侧零适配：官方 5.6.x HLRC，地址指向 DevHelper 即可
+RestClient lowLevel = RestClient.builder(new HttpHost("127.0.0.1", 9200, "http")).build();
+RestHighLevelClient client = new RestHighLevelClient(lowLevel);
+client.index(new IndexRequest("order_v1", "order", "1")
+        .source(mapOf("orderNo", "SO-1", "amount", 100)));
+```
+
+- 能力范围（对照 5.6.1 HLRC 实际 API 面）：`index / get / exists / update（doc 合并 + upsert）/ delete / bulk（NDJSON） / search / scroll / clearScroll / info / ping`；get、delete 对缺失文档按 ES 语义返回 404（客户端得到 found=false）
+- 查询 DSL 子集：bool（must/should/must_not/filter + minimum_should_match）、term/terms、match、match_phrase、multi_match、range（新旧两种格式）、prefix、wildcard、exists、missing、ids、query_string（纯词）；sort、from/size、_source 过滤；聚合 terms/sum/avg/min/max/value_count/stats/cardinality（含 `typed_keys` 响应，5.6 客户端可直接解析）
+- 索引管理：PUT/HEAD/DELETE /{index}、_mapping（存储不校验）、_settings、写文档自动建索引；`op_type=create`、`version_type=external` 冲突返回 409
+- 版本语义：_version 递增；文档不存在时 get/exists 返回 not found、delete 返回 result=not_found（_version -3），与真实 5.6 一致
+- **数据库全量同步**：控制台配置 OceanBase/MySQL 数据源 + 任务（自定义 SELECT、主键列作 _id、字段重命名映射、可选先清空目标索引），手动触发，500 行/批写入本地索引；数据源与任务配置持久化在 `{data-dir}/es/sync/config.json`。`jdbc:oceanbase:`（官方 oceanbase-client）与 `jdbc:mysql:`（mysql-connector-j）两种 URL 均可；**OceanBase Oracle 模式租户**请写 Oracle 语法 SELECT（如 `SELECT ... FROM DUAL`、大写列名可用字段映射转成小写字段），连通性探测用的 `SELECT 1 FROM DUAL` 对两种模式都兼容
+- 控制台 ES 页（`#/es`）：索引列表/新建/删除、文档分页浏览与 JSON 增删改、DSL 调试框、同步数据源/任务/执行历史
+- Admin API（前缀 `/admin/api/es`）：`GET /status`、索引/文档/搜索 CRUD、`/sync/datasources`（含 `/test`）、`/sync/tasks`（含 `/run`）、`/sync/runs`
+- 协议面端口独立于 8761：`devhelper.es.http-port`（默认 9200），另有 `enabled`、`cluster-name`、`scroll-ttl-seconds`、`max-scroll-contexts`
+- 明确不支持：transport 9300、真分词与相关性打分、高亮、别名、脚本（scripted update 返回 400）、嵌套聚合、DSL→SQL 中转直查
+
+验证：sample-client 内置 `elasticsearch-rest-high-level-client:5.6.1` 真客户端（`com.lanuka.demo.EsSampleClient`，`mvn -pl sample-client compile exec:java -Dexec.mainClass=com.lanuka.demo.EsSampleClient`），ping/info/索引/版本冲突/读写/bulk/搜索/聚合/scroll/删除 35 项断言全过；重启 server 后索引与文档自动恢复。
+
+
 ## 快速开始
 
 ```bash

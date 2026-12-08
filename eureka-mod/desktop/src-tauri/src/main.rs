@@ -166,7 +166,8 @@ fn bring_server_up(window: &tauri::WebviewWindow) {
 
     splash("正在启动 Eureka 注册中心进程…", false);
     let jar_arg = jar.to_string_lossy().into_owned();
-    let data_arg = format!("-Deureka-mod.data-dir={}", data_dir.display());
+    // Spring config prefix is "devhelper" (DevHelperProperties); "eureka-mod" never matched.
+    let data_arg = format!("-Ddevhelper.data-dir={}", data_dir.display());
     let child = match Command::new(java)
         .args(["-jar", jar_arg.as_str(), data_arg.as_str()])
         .stdout(std::process::Stdio::null())
