@@ -25,7 +25,7 @@
     "active": true,
     "targets": ["nsis"],
     "resources": {
-      "../../server/target/eureka-mod-server.jar": "eureka-mod-server.jar"
+      "../../server/target/devhelper-server.jar": "devhelper-server.jar"
     },
     "icon": ["icons/icon.ico", "icons/32x32.png", "icons/128x128.png"]
   }
