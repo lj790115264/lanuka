@@ -93,7 +93,8 @@
           </div>
           <el-input v-model="dslBody" type="textarea" :rows="10"
             placeholder='{"query":{"bool":{"must":[{"term":{"status":"PAID"}}],"filter":[{"range":{"amount":{"gte":50}}}]},"sort":[{"amount":"desc"}],"from":0,"size":10}' />
-          <pre v-if="dslResult" class="dsl-result">{{ dslResult }}</pre>
+          <el-input v-if="dslResult" v-model="dslResult" type="textarea" :rows="18"
+            readonly class="dsl-result-input" placeholder="" />
         </el-tab-pane>
 
         <!-- ================= 同步 ================= -->
@@ -223,7 +224,8 @@
 
     <!-- 文档详情 -->
     <el-dialog v-model="docDetailVisible" :title="'文档详情 · ' + docDetail.id" width="680">
-      <pre class="dsl-result">{{ docDetail.json }}</pre>
+      <el-input v-model="docDetail.json" type="textarea" :rows="16"
+        readonly class="dsl-result-input" placeholder="" />
       <template #footer>
         <el-button @click="docDetailVisible = false">关闭</el-button>
       </template>
@@ -236,6 +238,7 @@
           <el-radio-group v-model="dsForm.type" @change="applyDsTemplate">
             <el-radio-button value="oceanbase">OceanBase</el-radio-button>
             <el-radio-button value="mysql">MySQL</el-radio-button>
+            <el-radio-button value="oracle">Oracle</el-radio-button>
             <el-radio-button value="custom">其他</el-radio-button>
           </el-radio-group>
         </el-form-item>
@@ -395,29 +398,33 @@ const dsForm = ref({ id: '', type: 'oceanbase', name: '', jdbcUrl: '', username:
 const DS_TEMPLATES: Record<string, string> = {
   oceanbase: 'jdbc:oceanbase://127.0.0.1:2883/db_name?useSSL=false&useCompatibleMetadata=true&characterEncoding=utf-8',
   mysql: 'jdbc:mysql://127.0.0.1:3306/db_name?useSSL=false&characterEncoding=utf-8',
+  oracle: 'jdbc:oracle:thin:@//127.0.0.1:1521/service_name',
   custom: '',
 }
 
 function dsTypeLabel(t: string): string {
   if (t === 'oceanbase') return 'OceanBase'
   if (t === 'mysql') return 'MySQL'
+  if (t === 'oracle') return 'Oracle'
   return '其他'
 }
 
-function dsTypeTag(t: string): 'warning' | 'success' | 'info' {
+function dsTypeTag(t: string): 'warning' | 'success' | 'danger' | 'info' {
   if (t === 'oceanbase') return 'warning'
   if (t === 'mysql') return 'success'
+  if (t === 'oracle') return 'danger'
   return 'info'
 }
 
 function dsUrlPlaceholder(t: string): string {
-  if (t === 'custom') return 'jdbc:oracle:thin:@//host:1521/service（需对应驱动在 server classpath）'
+  if (t === 'custom') return '任意 JDBC URL（需对应驱动在 server classpath）'
   return DS_TEMPLATES[t] || ''
 }
 
 function dsUrlHint(t: string): string {
   if (t === 'oceanbase') return 'Oracle 模式租户任务 SQL 用 Oracle 语法（ROWNUM 分页、FROM DUAL）'
   if (t === 'mysql') return 'MySQL 及 OceanBase MySQL 租户'
+  if (t === 'oracle') return 'server 已内置 ojdbc8 驱动；列名默认大写，可配字段映射转小写'
   return '自定义任意 JDBC URL，能否连接取决于 server 是否带了对应驱动'
 }
 
@@ -876,14 +883,14 @@ onBeforeUnmount(() => clearInterval(timer))
   margin: 18px 0 10px;
   color: #303133;
 }
-.dsl-result {
+.dsl-result-input :deep(textarea) {
   background: #1f2d3d;
   color: #d7e3f4;
-  padding: 12px;
+  border: none;
   border-radius: 4px;
-  max-height: 420px;
-  overflow: auto;
   font-size: 12px;
+  font-family: Consolas, Menlo, monospace;
+  resize: vertical;
 }
 .inline-row {
   display: flex;

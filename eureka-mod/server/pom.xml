@@ -40,6 +40,12 @@
             <artifactId>oceanbase-client</artifactId>
             <version>2.4.19</version>
         </dependency>
+        <!-- Oracle datasource option: ojdbc8 runs on JDK 8 and registers via SPI like the others -->
+        <dependency>
+            <groupId>com.oracle.database.jdbc</groupId>
+            <artifactId>ojdbc8</artifactId>
+            <version>21.9.0.0</version>
+        </dependency>
         <!-- JOB module: local Groovy runner (GLUE_GROOVY-style scripts executed in-process).
              2.4.x is the last line that runs on this project's JDK 8. -->
         <dependency>

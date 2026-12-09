@@ -28,6 +28,12 @@ class SyncDriverRegistrationTest {
     }
 
     @Test
+    void oracleUrlResolvesToRegisteredDriver() throws SQLException {
+        assertNotNull(DriverManager.getDriver("jdbc:oracle:thin:@127.0.0.1:1521/service"),
+                "no driver accepts jdbc:oracle: URLs - check the ojdbc8 dependency");
+    }
+
+    @Test
     void nonJdbcUrlStillRejected() {
         Throwable thrown = null;
         try {
