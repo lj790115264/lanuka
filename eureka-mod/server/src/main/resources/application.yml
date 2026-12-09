@@ -71,6 +71,19 @@ devhelper:
     # scroll 游标默认存活时间（客户端可用 ?scroll=1m 覆盖）
     scroll-ttl-seconds: 60
     max-scroll-contexts: 100
+  cli:
+    # 服务直调 CLI（DevHelper 服务直调模块）：POST /admin/api/cli/invoke 按服务名转发 HTTP 请求。
+    # curl 示例见 README「服务直调 CLI」一节；JOB 模块的 Groovy 脚本也经它调用注册服务。
+    enabled: true
+    # 单次转发的默认读超时（请求体 timeoutMs 可覆盖）
+    http-timeout-ms: 10000
+    # 单次响应保留的最大字节数，超出部分截断并标记 truncated
+    max-response-bytes: 262144
+    # 远程 GLUE_GROOVY 脚本自动注入 DevCli 助手（脚本内 DevCli.get('服务名','路径') 直调注册服务）。
+    # 助手经此地址回调本服务——执行器与 DevHelper 不同主机时改成 LAN 地址，如 http://10.x.x.x:8761
+    public-url: http://localhost:8761
+    # 是否注入 DevCli（脚本自带同名类时自动跳过）
+    glue-helper-enabled: true
 
 logging:
   level:

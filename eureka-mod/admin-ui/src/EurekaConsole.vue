@@ -111,7 +111,7 @@
         <el-table-column label="元数据" min-width="140" show-overflow-tooltip>
           <template #default="{ row }">{{ metadataText(row.metadata) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="230" fixed="right">
+        <el-table-column label="操作" width="300" fixed="right">
           <template #default="{ row }">
             <el-dropdown trigger="click" @command="(c: string) => onStatusCommand(row, c)">
               <el-button size="small">
@@ -138,6 +138,9 @@
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
+            <el-button size="small" type="success" plain class="ml4" @click="openInvoke(row)">
+              直调
+            </el-button>
             <el-button
               v-if="row.manual"
               size="small"
@@ -165,14 +168,63 @@
     </el-main>
 
     <ManualServiceDialog ref="dialog" @saved="load()" />
+
+    <!-- service invoke (CLI) dialog -->
+    <el-dialog v-model="invokeVisible" title="服务直调" width="760px" :close-on-click-modal="false">
+      <el-form :model="invokeForm" label-width="90px">
+        <el-form-item label="目标实例">
+          <el-tag effect="plain">{{ invokeForm.app }}</el-tag>
+          <span class="hint ml8">{{ invokeForm.instanceId }}（{{ invokeForm.address }}）</span>
+        </el-form-item>
+        <el-form-item label="请求方法">
+          <el-radio-group v-model="invokeForm.method">
+            <el-radio-button v-for="m in methods" :key="m" :label="m">{{ m }}</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="路径" required>
+          <el-input v-model="invokeForm.path" placeholder="/api/users/1" class="mono" />
+        </el-form-item>
+        <el-form-item v-if="['POST', 'PUT', 'PATCH'].includes(invokeForm.method)" label="请求体">
+          <el-input v-model="invokeForm.body" type="textarea" :rows="6" class="mono" placeholder='{"id": 1}' />
+        </el-form-item>
+        <el-form-item label="请求头">
+          <el-input
+            v-model="invokeForm.headers"
+            type="textarea"
+            :rows="3"
+            class="mono"
+            placeholder='{"Authorization": "Bearer xxx"}（JSON 对象，可留空）'
+          />
+        </el-form-item>
+        <el-form-item label="超时 ms">
+          <el-input-number v-model="invokeForm.timeoutMs" :min="500" :step="500" controls-position="right" />
+        </el-form-item>
+      </el-form>
+      <template v-if="invokeResult">
+        <el-divider />
+        <div class="invoke-meta">
+          <el-tag :type="invokeResult.status < 400 ? 'success' : 'danger'">HTTP {{ invokeResult.status }}</el-tag>
+          <span class="hint">
+            {{ invokeResult.instanceId }} · {{ invokeResult.durationMs }}ms ·
+            {{ invokeResult.contentType || '-' }}
+            <template v-if="invokeResult.truncated"> · 响应已截断</template>
+          </span>
+        </div>
+        <div class="log-box">{{ invokeResult.body || '（空响应）' }}</div>
+      </template>
+      <template #footer>
+        <el-button @click="invokeVisible = false">关闭</el-button>
+        <el-button type="primary" :loading="invoking" @click="doInvoke">发送</el-button>
+      </template>
+    </el-dialog>
   </el-container>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElNotification } from 'element-plus'
 import { ArrowDown, Back, Plus, Refresh, Search } from '@element-plus/icons-vue'
-import { api, type InstanceJson, type ManualDefinition, type OverviewJson } from './types'
+import { api, type CliInvokeResult, type InstanceJson, type ManualDefinition, type OverviewJson } from './types'
 import ManualServiceDialog from './ManualServiceDialog.vue'
 
 const statuses = ['UP', 'DOWN', 'STARTING', 'OUT_OF_SERVICE', 'UNKNOWN']
@@ -330,6 +382,68 @@ function editRow(row: Row) {
   dialog.value?.open(row.def)
 }
 
+// ------------------------------------------------------------ invoke (CLI) dialog
+
+const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
+const invokeVisible = ref(false)
+const invoking = ref(false)
+const invokeResult = ref<CliInvokeResult | null>(null)
+const invokeForm = reactive({
+  app: '',
+  instanceId: '',
+  address: '',
+  method: 'GET',
+  path: '/',
+  body: '',
+  headers: '',
+  timeoutMs: 10000,
+})
+
+function openInvoke(row: Row) {
+  invokeForm.app = row.appName
+  invokeForm.instanceId = row.instanceId
+  invokeForm.address = `${row.ipAddr}:${row.port}`
+  invokeForm.method = 'GET'
+  invokeForm.path = '/'
+  invokeForm.body = ''
+  invokeForm.headers = ''
+  invokeForm.timeoutMs = 10000
+  invokeResult.value = null
+  invokeVisible.value = true
+}
+
+async function doInvoke() {
+  let headers: Record<string, string> | undefined
+  if (invokeForm.headers.trim()) {
+    try {
+      headers = JSON.parse(invokeForm.headers)
+    } catch {
+      ElMessage.error('请求头必须是 JSON 对象')
+      return
+    }
+  }
+  invoking.value = true
+  invokeResult.value = null
+  try {
+    invokeResult.value = await api.cliInvoke({
+      app: invokeForm.app,
+      instanceId: invokeForm.instanceId,
+      method: invokeForm.method,
+      path: invokeForm.path,
+      body:
+        ['POST', 'PUT', 'PATCH'].includes(invokeForm.method) && invokeForm.body.trim()
+          ? invokeForm.body
+          : undefined,
+      headers,
+      timeoutMs: invokeForm.timeoutMs,
+    })
+  } catch (e) {
+    ElMessage.error((e as Error).message)
+  } finally {
+    invoking.value = false
+  }
+}
+
 async function removeRow(row: Row) {
   try {
     await api.deleteManual(row.appName, row.instanceId)
@@ -409,5 +523,32 @@ body {
 }
 .ml4 {
   margin-left: 4px;
+}
+.ml8 {
+  margin-left: 8px;
+}
+.mono :deep(textarea),
+.mono :deep(input) {
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 12px;
+}
+.invoke-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.log-box {
+  background: #1e1e1e;
+  color: #d4d4d4;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  padding: 12px;
+  border-radius: 4px;
+  max-height: 360px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 </style>

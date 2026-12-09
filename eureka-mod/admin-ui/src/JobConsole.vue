@@ -115,7 +115,12 @@
           <template #default="{ row }">{{ fmtTime(row.triggerTime) }}</template>
         </el-table-column>
         <el-table-column label="应用" min-width="130" prop="appname" show-overflow-tooltip />
-        <el-table-column label="JobHandler" min-width="150" prop="executorHandler" show-overflow-tooltip />
+        <el-table-column label="JobHandler" min-width="150" show-overflow-tooltip>
+          <template #default="{ row }">
+            {{ row.executorHandler }}
+            <el-tag v-if="row.glueType === 'GLUE_GROOVY'" size="small" effect="plain" class="ml4">GLUE</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column label="参数" min-width="150" show-overflow-tooltip>
           <template #default="{ row }">
             <span class="msgbody nowrap" :class="{ dim: !row.executorParams }">{{ row.executorParams || '-' }}</span>
@@ -164,34 +169,91 @@
     </el-main>
 
     <!-- trigger dialog -->
-    <el-dialog v-model="triggerVisible" title="手动触发任务" width="640px" :close-on-click-modal="false">
+    <el-dialog v-model="triggerVisible" title="手动触发任务" width="720px" :close-on-click-modal="false">
       <el-form :model="triggerForm" label-width="110px">
-        <el-form-item label="应用" required>
-          <el-select v-model="triggerForm.appname" placeholder="选择已注册应用" style="width: 100%" @change="onAppChange">
-            <el-option v-for="a in apps" :key="a.appname" :label="a.appname" :value="a.appname" />
-          </el-select>
+        <el-form-item label="任务类型">
+          <el-radio-group v-model="triggerForm.mode">
+            <el-radio-button label="BEAN">BEAN（JobHandler）</el-radio-button>
+            <el-radio-button label="GLUE_GROOVY">Groovy 脚本</el-radio-button>
+          </el-radio-group>
         </el-form-item>
-        <el-form-item label="执行器地址">
-          <el-select v-model="triggerForm.address" style="width: 100%">
-            <el-option label="自动（多地址轮询）" value="" />
-            <el-option v-for="a in selectedAppAlive" :key="a.address" :label="a.address" :value="a.address" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="JobHandler" required>
-          <el-autocomplete
-            v-model="triggerForm.executorHandler"
-            :fetch-suggestions="queryHandlers"
-            placeholder="如 demoJobHandler（输入联想历史记录）"
-            style="width: 100%"
-            clearable
-          />
-        </el-form-item>
+
+        <template v-if="triggerForm.mode === 'GLUE_GROOVY'">
+          <el-form-item label="执行位置">
+            <el-radio-group v-model="triggerForm.local">
+              <el-radio-button :label="true">本地执行（无需执行器）</el-radio-button>
+              <el-radio-button :label="false">远程执行器（GLUE 透传）</el-radio-button>
+            </el-radio-group>
+            <div class="hint form-hint">
+              本地：脚本在 DevHelper 进程内运行，绑定 cli（按服务名直调注册服务）/ params / log()。
+              远程：脚本按 xxl-job GLUE_GROOVY 协议透传给在线执行器（源码为继承 IJobHandler 的类），DevHelper 自动注入
+              DevCli 助手（DevCli.get/post/put/delete/apps 直调注册服务，执行器需能访问本服务的 public-url）。
+            </div>
+          </el-form-item>
+          <el-form-item v-if="!triggerForm.local" label="应用" required>
+            <el-select v-model="triggerForm.appname" placeholder="选择已注册应用" style="width: 100%">
+              <el-option v-for="a in apps" :key="a.appname" :label="a.appname" :value="a.appname" />
+            </el-select>
+          </el-form-item>
+          <el-form-item v-if="!triggerForm.local" label="执行器地址">
+            <el-select v-model="triggerForm.address" style="width: 100%">
+              <el-option label="自动（多地址轮询）" value="" />
+              <el-option v-for="a in selectedAppAlive" :key="a.address" :label="a.address" :value="a.address" />
+            </el-select>
+          </el-form-item>
+          <el-form-item v-if="glueHistory.length" label="历史脚本">
+            <el-select :model-value="''" placeholder="载入最近提交过的脚本" style="width: 100%" @change="onGlueSelect">
+              <el-option
+                v-for="(g, i) in glueHistory"
+                :key="g.time"
+                :label="`${fmtShort(g.time)} · ${g.local ? '本地' : '远程'} · ${g.name}`"
+                :value="i"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="Groovy 源码" required>
+            <el-input
+              v-model="triggerForm.glueSource"
+              type="textarea"
+              :rows="14"
+              class="mono"
+              placeholder="输入 Groovy 脚本源码"
+            />
+            <div class="hint form-hint">
+              <el-button size="small" text type="primary" @click="insertSampleScript">插入示例脚本</el-button>
+            </div>
+          </el-form-item>
+        </template>
+
+        <template v-else>
+          <el-form-item label="应用" required>
+            <el-select v-model="triggerForm.appname" placeholder="选择已注册应用" style="width: 100%" @change="onAppChange">
+              <el-option v-for="a in apps" :key="a.appname" :label="a.appname" :value="a.appname" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="执行器地址">
+            <el-select v-model="triggerForm.address" style="width: 100%">
+              <el-option label="自动（多地址轮询）" value="" />
+              <el-option v-for="a in selectedAppAlive" :key="a.address" :label="a.address" :value="a.address" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="JobHandler" required>
+            <el-autocomplete
+              v-model="triggerForm.executorHandler"
+              :fetch-suggestions="queryHandlers"
+              placeholder="如 demoJobHandler（输入联想历史记录）"
+              style="width: 100%"
+              clearable
+            />
+          </el-form-item>
+        </template>
+
         <el-form-item label="任务参数">
           <el-input
             v-model="triggerForm.executorParams"
             type="textarea"
             :rows="3"
-            placeholder="传给 handler 的参数，handler 内用 XxlJobHelper.getJobParam() 读取"
+            placeholder="传给 handler 的参数（BEAN 内用 XxlJobHelper.getJobParam() 读取；Groovy 内用 params 变量读取）"
           />
         </el-form-item>
         <el-form-item label="阻塞策略">
@@ -308,6 +370,12 @@ function fmtTime(ms: number): string {
   return ms ? new Date(ms).toLocaleString('zh-CN', { hour12: false }) : '-'
 }
 
+function fmtShort(ms: number): string {
+  const d = new Date(ms)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
 function aliveAddresses(app: JobAppJson) {
   return app.addresses.filter((a) => a.alive)
 }
@@ -330,12 +398,16 @@ function statusText(s: JobLogStatus): string {
 const triggerVisible = ref(false)
 const triggering = ref(false)
 const triggerForm = reactive({
+  mode: 'BEAN' as 'BEAN' | 'GLUE_GROOVY',
+  /** GLUE_GROOVY 执行位置：true = 服务端进程内本地执行 */
+  local: true,
   appname: '',
   address: '',
   executorHandler: '',
   executorParams: '',
   blockStrategy: 'SERIAL_EXECUTION',
   timeoutSeconds: 0,
+  glueSource: '',
 })
 
 const selectedAppAlive = computed(() => {
@@ -377,15 +449,104 @@ function queryHandlers(query: string, cb: (arr: { value: string }[]) => void) {
   )
 }
 
+// ------------------------------------------------------------ glue history
+
+interface GlueEntry {
+  time: number
+  name: string
+  local: boolean
+  source: string
+}
+
+const GLUE_KEY = 'devhelper.job.glueHistory'
+const glueHistory = ref<GlueEntry[]>([])
+
+function loadGlueHistory(): GlueEntry[] {
+  try {
+    const arr = JSON.parse(localStorage.getItem(GLUE_KEY) || '[]')
+    return Array.isArray(arr) ? arr : []
+  } catch {
+    return []
+  }
+}
+
+function rememberGlue(local: boolean, source: string) {
+  const src = source.trim()
+  if (!src) return
+  const name = (src.split('\n').find((l) => l.trim() && !l.trim().startsWith('//')) || src.split('\n')[0])
+    .trim()
+    .slice(0, 40)
+  const list = loadGlueHistory().filter((g) => g.source !== src)
+  list.unshift({ time: Date.now(), name: name || '脚本', local, source: src })
+  localStorage.setItem(GLUE_KEY, JSON.stringify(list.slice(0, 10)))
+  glueHistory.value = loadGlueHistory()
+}
+
+function onGlueSelect(idx: number | '' | string) {
+  if (idx === '' || typeof idx === 'string') return
+  const g = glueHistory.value[idx]
+  if (!g) return
+  triggerForm.glueSource = g.source
+  triggerForm.local = g.local
+}
+
+const LOCAL_SAMPLE = [
+  '// 本地 Groovy 任务：运行在 DevHelper 进程内',
+  '// 绑定变量：cli（按服务名直调注册服务）、params（任务参数字符串）、log()',
+  'def r = cli.get("USER-SERVICE", "/api/users/1")',
+  'log("status=" + r.status)',
+  'if (r.ok) {',
+  '  def data = r.json()',
+  '  log("data=" + data)',
+  '} else {',
+  '  log("call failed: " + r.body)',
+  '}',
+].join('\n')
+
+const REMOTE_SAMPLE = [
+  '// 远程 GLUE_GROOVY：源码为继承 IJobHandler 的类（xxl-job 2.3.0 无参 execute 新 API）',
+  '// DevHelper 自动在源码尾部注入 DevCli 助手：按服务名直调注册服务',
+  'import com.xxl.job.core.context.XxlJobHelper;',
+  'import com.xxl.job.core.handler.IJobHandler;',
+  '',
+  'class DemoGlueJobHandler extends IJobHandler {',
+  '  @Override',
+  '  public void execute() throws Exception {',
+  '    def r = DevCli.get("USER-SERVICE", "/api/users/1")',
+  '    XxlJobHelper.log("status=" + r.status + " ok=" + r.ok)',
+  '    XxlJobHelper.log("body=" + r.body)',
+  '    def data = r.json()',
+  '    XxlJobHelper.log("parsed=" + data)',
+  '  }',
+  '}',
+].join('\n')
+
+function insertSampleScript() {
+  triggerForm.glueSource = triggerForm.local ? LOCAL_SAMPLE : REMOTE_SAMPLE
+}
+
 /** fromLog=undefined：工具栏/应用行入口；fromLog 提供时回填该记录参数（重试） */
 function openTrigger(app?: JobAppJson, fromLog?: JobLogJson) {
+  glueHistory.value = loadGlueHistory()
   if (fromLog) {
-    triggerForm.appname = fromLog.appname
+    triggerForm.mode = fromLog.glueType === 'GLUE_GROOVY' ? 'GLUE_GROOVY' : 'BEAN'
+    triggerForm.local = fromLog.address === 'local'
+    triggerForm.appname = fromLog.appname === 'devhelper-local' ? '' : fromLog.appname
     triggerForm.address = ''
     triggerForm.executorHandler = fromLog.executorHandler
     triggerForm.executorParams = fromLog.executorParams
     triggerForm.blockStrategy = fromLog.blockStrategy || 'SERIAL_EXECUTION'
     triggerForm.timeoutSeconds = fromLog.executorTimeout
+    triggerForm.glueSource = ''
+    if (triggerForm.mode === 'GLUE_GROOVY' && triggerForm.local) {
+      // 本地任务的源码随 log-detail 回传，取回用于重试
+      api
+        .jobLogDetail(fromLog.logId)
+        .then((d) => {
+          if (d.glueSource) triggerForm.glueSource = d.glueSource
+        })
+        .catch(() => undefined)
+    }
   } else {
     if (app) {
       triggerForm.appname = app.appname
@@ -408,27 +569,50 @@ function onAppChange() {
 }
 
 async function doTrigger() {
-  if (!triggerForm.appname) {
-    ElMessage.warning('请选择应用')
+  const isGlue = triggerForm.mode === 'GLUE_GROOVY'
+  if (isGlue && !triggerForm.glueSource.trim()) {
+    ElMessage.warning('Groovy 源码不能为空')
     return
   }
-  if (!triggerForm.executorHandler.trim()) {
+  if (!isGlue && !triggerForm.executorHandler.trim()) {
     ElMessage.warning('JobHandler 不能为空')
+    return
+  }
+  if (!isGlue && !triggerForm.local && !triggerForm.appname) {
+    ElMessage.warning('远程 GLUE 执行需要选择应用')
+    return
+  }
+  if (!isGlue && !triggerForm.appname) {
+    ElMessage.warning('请选择应用')
     return
   }
   triggering.value = true
   try {
-    const r = await api.jobTrigger({
-      appname: triggerForm.appname,
-      address: triggerForm.address || undefined,
-      executorHandler: triggerForm.executorHandler.trim(),
-      executorParams: triggerForm.executorParams,
-      blockStrategy: triggerForm.blockStrategy,
-      timeoutSeconds: triggerForm.timeoutSeconds,
-    })
+    let r: JobLogJson
+    if (isGlue) {
+      r = await api.jobTrigger({
+        glueType: 'GLUE_GROOVY',
+        glueSource: triggerForm.glueSource,
+        local: triggerForm.local,
+        appname: triggerForm.local ? undefined : triggerForm.appname,
+        address: triggerForm.local ? undefined : triggerForm.address || undefined,
+        executorParams: triggerForm.executorParams,
+        timeoutSeconds: triggerForm.timeoutSeconds,
+      })
+      rememberGlue(triggerForm.local, triggerForm.glueSource)
+    } else {
+      r = await api.jobTrigger({
+        appname: triggerForm.appname,
+        address: triggerForm.address || undefined,
+        executorHandler: triggerForm.executorHandler.trim(),
+        executorParams: triggerForm.executorParams,
+        blockStrategy: triggerForm.blockStrategy,
+        timeoutSeconds: triggerForm.timeoutSeconds,
+      })
+      rememberHandler(r.appname, r.executorHandler)
+    }
     if (r.triggerCode === 200) {
       ElMessage.success(`已触发 logId=${r.logId} → ${r.address}，等待执行回调`)
-      rememberHandler(r.appname, r.executorHandler)
     } else {
       ElMessage.error(`调度失败：${r.triggerMsg || 'code ' + r.triggerCode}`)
     }
@@ -594,6 +778,15 @@ async function loadLog(fromLineNum: number, append: boolean) {
 }
 .nowrap {
   white-space: nowrap;
+}
+.mono :deep(textarea) {
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.form-hint {
+  margin-top: 6px;
+  line-height: 1.5;
 }
 .log-box {
   background: #1e1e1e;

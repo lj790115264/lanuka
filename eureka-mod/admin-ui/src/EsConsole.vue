@@ -59,16 +59,15 @@
             <span v-if="docIndex" class="hint">共 {{ docsPage.total }} 条</span>
           </div>
           <el-table :data="docsPage.docs" size="small" border>
-            <el-table-column prop="_id" label="_id" width="220" />
-            <el-table-column prop="_type" label="_type" width="110" />
-            <el-table-column prop="_version" label="_version" width="90" />
-            <el-table-column label="_source" min-width="400">
-              <template #default="{ row }">
-                <code class="src">{{ json(row._source) }}</code>
-              </template>
+            <el-table-column prop="_id" label="_id" width="160" />
+            <el-table-column v-for="col in docColumns" :key="col" :label="col" min-width="140"
+              show-overflow-tooltip>
+              <template #default="{ row }">{{ cellPreview(row._source ? row._source[col] : '') }}</template>
             </el-table-column>
-            <el-table-column label="操作" width="150" fixed="right">
+            <el-table-column prop="_version" label="_version" width="80" />
+            <el-table-column label="操作" width="210" fixed="right">
               <template #default="{ row }">
+                <el-button size="small" @click="openDocDetail(row)">详情</el-button>
                 <el-button size="small" @click="openEditDoc(row)">编辑</el-button>
                 <el-popconfirm title="确认删除该文档？" @confirm="removeDoc(row._id)">
                   <template #reference>
@@ -222,6 +221,14 @@
       </template>
     </el-dialog>
 
+    <!-- 文档详情 -->
+    <el-dialog v-model="docDetailVisible" :title="'文档详情 · ' + docDetail.id" width="680">
+      <pre class="dsl-result">{{ docDetail.json }}</pre>
+      <template #footer>
+        <el-button @click="docDetailVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 数据源 -->
     <el-dialog v-model="dsVisible" :title="dsForm.id ? '编辑数据源' : '新增数据源'" width="600">
       <el-form label-width="90px">
@@ -343,6 +350,26 @@ const docIndex = ref('')
 const docsPage = ref<EsDocsPageJson>({ total: 0, from: 0, docs: [] })
 const pageSize = 20
 const docFrom = ref(0)
+
+/** 摘要列：取第一条文档 _source 的前 4 个字段（同批数据结构一致）。 */
+const docColumns = computed(() => {
+  const first = docsPage.value.docs[0]?._source
+  return first ? Object.keys(first).slice(0, 4) : []
+})
+
+function cellPreview(v: unknown): string {
+  if (v === null || v === undefined) return ''
+  const s = typeof v === 'object' ? JSON.stringify(v) : String(v)
+  return s.length > 50 ? s.slice(0, 50) + '…' : s
+}
+
+const docDetailVisible = ref(false)
+const docDetail = ref({ id: '', json: '' })
+
+function openDocDetail(row: { _id: string; _source?: Record<string, unknown> }) {
+  docDetail.value = { id: row._id, json: JSON.stringify(row._source ?? {}, null, 2) }
+  docDetailVisible.value = true
+}
 
 // dsl tab
 const dslIndex = ref('')

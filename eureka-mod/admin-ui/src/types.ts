@@ -136,6 +136,7 @@ export interface JobLogJson {
   executorParams: string
   blockStrategy: string
   executorTimeout: number
+  glueType: string
   triggerTime: number
   triggerCode: number
   triggerMsg: string
@@ -154,6 +155,36 @@ export interface JobLogDetailJson {
   ended: boolean
   handleCode: number
   handleMsg: string
+  /** 本地 Groovy 任务专用：随 log-detail 回传源码，供“重试”回填 */
+  glueSource?: string
+}
+
+// ------------------------------------------------------------- CLI module
+
+export interface CliInstanceJson {
+  instanceId: string
+  ipAddr: string
+  port: number
+  status: string
+  address: string
+}
+
+export interface CliAppJson {
+  appname: string
+  instances: CliInstanceJson[]
+}
+
+export interface CliInvokeResult {
+  app: string
+  instanceId: string
+  address: string
+  method: string
+  path: string
+  status: number
+  contentType?: string
+  body: string
+  truncated: boolean
+  durationMs: number
 }
 
 // ------------------------------------------------------------- ES module
@@ -312,12 +343,15 @@ export const api = {
   jobApps: () => fetch('/admin/api/job/apps').then((r) => handle<JobAppJson[]>(r)),
 
   jobTrigger: (def: {
-    appname: string
+    appname?: string
     address?: string
-    executorHandler: string
+    executorHandler?: string
     executorParams?: string
     blockStrategy?: string
     timeoutSeconds?: number
+    glueType?: string
+    glueSource?: string
+    local?: boolean
   }) =>
     fetch('/admin/api/job/trigger', {
       method: 'POST',
@@ -443,4 +477,24 @@ export const api = {
     }).then((r) => handle<{ name: string; type: string }[]>(r)),
 
   esRuns: (limit = 20) => fetch(`/admin/api/es/sync/runs?limit=${limit}`).then((r) => handle<EsRunJson[]>(r)),
+
+  cliApps: () => fetch('/admin/api/cli/apps').then((r) => handle<CliAppJson[]>(r)),
+
+  cliInvoke: (def: {
+    app: string
+    instanceId?: string
+    method?: string
+    path: string
+    headers?: Record<string, string>
+    body?: string
+    contentType?: string
+    timeoutMs?: number
+    /** raw=true 时按透明代理返回目标的 status/content-type/body（控制台不使用） */
+    raw?: boolean
+  }) =>
+    fetch('/admin/api/cli/invoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(def),
+    }).then((r) => handle<CliInvokeResult>(r)),
 }

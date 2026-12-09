@@ -204,6 +204,10 @@ public class SearchService {
         if (Boolean.FALSE.equals(spec)) {
             return null;
         }
+        if (Boolean.TRUE.equals(spec)) {
+            // "_source": true means "return everything" - it is not a field filter
+            return docSource;
+        }
         List<String> includes = new ArrayList<>();
         List<String> excludes = new ArrayList<>();
         if (spec instanceof Map) {

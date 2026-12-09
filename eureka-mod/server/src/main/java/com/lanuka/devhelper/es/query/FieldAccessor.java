@@ -91,10 +91,17 @@ public final class FieldAccessor {
         return value instanceof Number;
     }
 
-    /** Numeric comparison treating both sides as decimals; falls back to string compare. */
+    /**
+     * Comparison used by range queries and sorts: numbers as decimals, date-like
+     * strings as epoch millis (so "2026-12-01 09:10:57" matches ISO UTC bounds),
+     * anything else lexically.
+     */
     public static int compare(Object a, Object b) {
         if (a instanceof Number && b instanceof Number) {
             return new BigDecimal(a.toString()).compareTo(new BigDecimal(b.toString()));
+        }
+        if (DateTimes.bothTemporal(a, b)) {
+            return Long.compare(DateTimes.parseToMillis(a), DateTimes.parseToMillis(b));
         }
         return stringify(a).compareTo(stringify(b));
     }

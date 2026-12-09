@@ -170,7 +170,13 @@ public final class QueryEngine {
         if (!matched) {
             return 0;
         }
-        return boost(bool, total + shouldScore);
+        // A pure filter/must_not bool matches with score 0 in real ES, but "score > 0"
+        // is this engine's match signal - floor at 1.0 so filter-only queries keep their hits.
+        double result = total + shouldScore;
+        if (result <= 0) {
+            result = 1.0;
+        }
+        return boost(bool, result);
     }
 
     @SuppressWarnings("unchecked")

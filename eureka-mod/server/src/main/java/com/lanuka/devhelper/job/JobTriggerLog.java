@@ -35,6 +35,10 @@ public class JobTriggerLog {
         public String blockStrategy;
         public int executorTimeout;
         public long triggerTime;
+        /** "BEAN" for plain handlers, "GLUE_GROOVY" for script triggers. */
+        public String glueType = JobTriggerService.GLUE_BEAN;
+        /** Script source for GLUE triggers; empty for BEAN (not shown in list views). */
+        public String glueSource = "";
         /** 0 until the /run round-trip completes; 200 = accepted by executor. */
         public volatile int triggerCode;
         public volatile String triggerMsg = "";
@@ -46,6 +50,13 @@ public class JobTriggerLog {
 
     public synchronized Record begin(String appname, String address, String executorHandler,
                                      String executorParams, String blockStrategy, int executorTimeout) {
+        return begin(appname, address, executorHandler, executorParams, blockStrategy,
+                executorTimeout, JobTriggerService.GLUE_BEAN, "");
+    }
+
+    public synchronized Record begin(String appname, String address, String executorHandler,
+                                     String executorParams, String blockStrategy, int executorTimeout,
+                                     String glueType, String glueSource) {
         Record r = new Record();
         r.logId = idGen.incrementAndGet();
         r.appname = appname;
@@ -54,6 +65,8 @@ public class JobTriggerLog {
         r.executorParams = executorParams;
         r.blockStrategy = blockStrategy;
         r.executorTimeout = executorTimeout;
+        r.glueType = glueType == null || glueType.isEmpty() ? JobTriggerService.GLUE_BEAN : glueType;
+        r.glueSource = glueSource == null ? "" : glueSource;
         r.triggerTime = System.currentTimeMillis();
         records.addFirst(r);
         while (records.size() > props.getJob().getMaxLogEntries()) {

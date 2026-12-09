@@ -60,6 +60,23 @@ class QueryEngineTest {
     }
 
     @Test
+    void pureFilterBoolStillCountsAsMatch() {
+        // filter-only bools score 0 in real ES, but must count as hits
+        QueryEngine.Candidate c = doc(mapOf("status", "PAID", "amount", 100));
+        Map<String, Object> filterOnly = map("bool", mapOf(
+                "filter", Arrays.asList(map("term", map("status", "PAID"))),
+                "must_not", Arrays.asList(map("term", map("status", "NEW")))));
+        assertTrue(QueryEngine.score(c, filterOnly) > 0);
+        assertEquals(1, QueryEngine.execute(java.util.Collections.singletonList(c), filterOnly).size());
+
+        // scored bools keep their summed score
+        Map<String, Object> withMust = map("bool", mapOf(
+                "must", Arrays.asList(map("term", map("status", "PAID"))),
+                "filter", Arrays.asList(map("range", map("amount", mapOf("gte", 50))))));
+        assertTrue(QueryEngine.score(c, withMust) > 0);
+    }
+
+    @Test
     void boolCombinesClauses() {
         QueryEngine.Candidate c = doc(mapOf("status", "PAID", "amount", 100, "deleted", false));
         Map<String, Object> query = map("bool", mapOf(
@@ -87,6 +104,23 @@ class QueryEngineTest {
         assertTrue(QueryEngine.score(c, map("exists", map("field", "a"))) > 0);
         assertEquals(0, QueryEngine.score(c, map("exists", map("field", "zzz"))));
         assertTrue(QueryEngine.score(c, map("missing", map("field", "zzz"))) > 0);
+    }
+
+    @Test
+    void rangeComparesDatesAcrossFormats() {
+        // stored as sync-formatted local string, queried with ISO UTC bounds
+        QueryEngine.Candidate c = doc(mapOf("SIGN_TIME", "2026-12-01 09:10:57"));
+        Map<String, Object> isoRange = map("range", map("SIGN_TIME", mapOf(
+                "from", "2026-12-01T00:00:00.000Z",
+                "to", "2026-12-01T23:59:59.000Z",
+                "include_lower", true, "include_upper", true)));
+        assertTrue(QueryEngine.score(c, isoRange) > 0);
+
+        Map<String, Object> nextDay = map("range", map("SIGN_TIME", mapOf(
+                "from", "2026-12-02T00:00:00.000Z",
+                "to", "2026-12-02T23:59:59.000Z",
+                "include_lower", true, "include_upper", true)));
+        assertEquals(0, QueryEngine.score(c, nextDay));
     }
 
     @Test

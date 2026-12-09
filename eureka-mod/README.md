@@ -1,4 +1,4 @@
-# DevHelper — 开发辅助工具箱（注册中心 + 消息队列 + 任务调度）
+# DevHelper — 开发辅助工具箱（注册中心 + 消息队列 + 任务调度 + 服务直调）
 
 多模块开发辅助工具（首页 `/#/` 模块卡片，点击进入各模块）。
 
@@ -13,7 +13,7 @@
 
 ```
 eureka-mod/
-├── server/         Eureka 服务端 + 手动服务注入 + MQ/JOB 模块 + Admin API（JDK 8, Boot 2.7.18, Cloud 2021.0.9）
+├── server/         Eureka 服务端 + 手动服务注入 + MQ/JOB/ES/CLI 模块 + Admin API（JDK 8, Boot 2.7.18, Cloud 2021.0.9）
 ├── admin-ui/       Vue 3 + Vite + TS + Element Plus 管理界面（构建产物进 server 静态资源）
 ├── sample-client/  验证用 Spring Cloud 应用（eureka-client + openfeign + rocketmq-client + xxl-job-core）
 ├── desktop/        Tauri 2 桌面壳（Java 作为子进程，端口就绪后导航到管理页）
@@ -65,6 +65,46 @@ executor.setPort(9999);
 
 验证：sample-client 内置官方 `xxl-job-core:2.3.0` 真执行器（appname `devhelper-demo`，端口 9999，含 `demoJobHandler` 参数回显 / `demoSlowJobHandler` 慢任务 / `demoFailJobHandler` 失败样例），注册、触发、回调、日志、终止全链路实测通过。
 
+### Groovy 任务（两种执行通道）
+
+触发任务时可选任务类型 **BEAN / Groovy 脚本（GLUE_GROOVY）**：
+
+- **本地执行**（推荐）：脚本在 DevHelper 服务端进程内运行，**不需要任何执行器在线**。脚本绑定三个变量：
+  - `cli` — 按服务名直调 Eureka 注册服务（见「模块五：服务直调 CLI」）：
+
+    ```groovy
+    def r = cli.get('USER-SERVICE', '/api/users/1')   // r.status / r.body / r.ok / r.json()
+    cli.post('ORDER-SERVICE', '/order/cancel', '{"orderId":1}')
+    cli.put(...)  cli.delete(...)  cli.apps()          // 列出全部注册应用与实例
+    log('status=' + r.status)                          // 写入执行日志（println 同样入日志）
+    ```
+
+  - `params` — 任务参数字符串；`log(...)` — 滚动日志（控制台「日志」实时跟随）
+  - 触发记录 appname 固定 `devhelper-local`、地址 `local`；kill/超时通过「停止标志 + 中断」生效（脚本每次调用 `cli` 前会检查停止标志；既不调 cli 又吞掉中断的死循环脚本只能重启服务终止——开发工具按此设计取舍）
+- **远程执行器（GLUE 透传）**：脚本按官方 `GLUE_GROOVY` 协议透传给在线执行器，在执行器 JVM 内编译运行（xxl-job-core 2.3.0 自带 groovy）。源码为**继承 `IJobHandler` 的类**（2.3.0 新 API 无参 execute）。DevHelper 在分发前自动于**源码尾部注入 `DevCli` 助手类**（GLUE 协议无绑定机制，类注入是唯一通道；脚本自带 DevCli 同名类时跳过注入），脚本即可像本地模式一样按服务名直调注册服务：
+
+  ```groovy
+  import com.xxl.job.core.context.XxlJobHelper
+  import com.xxl.job.core.handler.IJobHandler
+
+  class DemoGlueJobHandler extends IJobHandler {
+    @Override
+    public void execute() throws Exception {
+      def r = DevCli.get('USER-SERVICE', '/api/users/1')   // r.status / r.body / r.ok / r.instanceId / r.json()
+      DevCli.post('ORDER-SERVICE', '/order/cancel', '{"orderId":1}')
+      DevCli.put(...)  DevCli.delete(...)
+      DevCli.request('X-SVC', 'POST', '/path', body, [Authorization: 'Bearer x'])
+      DevCli.apps()                                        // 全部注册应用清单
+      XxlJobHelper.log('status=' + r.status + ' body=' + r.body)
+    }
+  }
+  ```
+
+  注入的助手经 `devhelper.cli.public-url`（默认 `http://localhost:8761`，执行器跨主机时改 LAN 地址）回连 DevHelper 的 CLI **raw 透传模式**（目标的 status/body 原样返回，脚本端零 JSON 解析依赖）；配置 `devhelper.admin.token` 后助手自动携带该 token。安全提示：token 会随注入源码下发到执行器，且 GLUE 源码等同执行器进程内任意代码——仅用于自用联调环境
+
+- 脚本历史：控制台自动保留最近 10 份源码（localStorage），可一键载入；单条「重试」对本地任务自动取回源码回填
+- 安全提示：本地 Groovy 等同于在服务端进程内执行任意代码——这是本工具的设计用途（联调自用），请勿把 DevHelper 暴露给不受信任的网络；配置 `devhelper.admin.token` 后控制台请求需带 `X-Admin-Token`
+
 
 ## 模块四：ES 服务端（Elasticsearch 5.6 兼容本地服务端）
 
@@ -89,6 +129,38 @@ client.index(new IndexRequest("order_v1", "order", "1")
 - 明确不支持：transport 9300、真分词与相关性打分、高亮、别名、脚本（scripted update 返回 400）、嵌套聚合、DSL→SQL 中转直查
 
 验证：sample-client 内置 `elasticsearch-rest-high-level-client:5.6.1` 真客户端（`com.lanuka.demo.EsSampleClient`，`mvn -pl sample-client compile exec:java -Dexec.mainClass=com.lanuka.demo.EsSampleClient`），ping/info/索引/版本冲突/读写/bulk/搜索/聚合/scroll/删除 35 项断言全过；重启 server 后索引与文档自动恢复。
+
+
+## 模块五：服务直调 CLI（按服务名调用注册服务）
+
+魔改 Eureka 直接暴露 CLI 接口：**POST /admin/api/cli/invoke** 指定服务名即可把任意 HTTP 请求转发到该服务的注册实例上——不需要知道实例 IP，也不需要接入 Feign/LoadBalancer，curl、Groovy 脚本、任何能发 HTTP 的东西都可用。
+
+```bash
+# 列出全部注册应用与实例
+curl http://localhost:8761/admin/api/cli/apps
+
+# 按服务名调用（app 自动转大写；UP 实例自动轮询）
+curl -X POST http://localhost:8761/admin/api/cli/invoke \
+  -H 'Content-Type: application/json' \
+  -d '{"app":"USER-SERVICE","method":"GET","path":"/api/users/1"}'
+
+# 指定实例 / 带 body 与请求头 / 指定超时
+curl -X POST http://localhost:8761/admin/api/cli/invoke \
+  -H 'Content-Type: application/json' \
+  -d '{"app":"ORDER-SERVICE","instanceId":"ORDER-SERVICE:10.1.2.3:8080","method":"POST",
+       "path":"/order/cancel","body":"{\"orderId\":1}",
+       "headers":{"Authorization":"Bearer xxx"},"timeoutMs":5000}'
+```
+
+- 请求字段：`app`（必填，自动大写）、`path`（必填）、`method`（默认 GET，支持 GET/POST/PUT/DELETE/PATCH，PATCH 经 POST + `X-HTTP-Method-Override` 隧道）、`instanceId`（可省略，省略时 UP 实例轮询）、`body`（字符串，上限 1MB）、`headers`（透传，自动补 Content-Type）、`contentType`、`timeoutMs`（默认 `devhelper.cli.http-timeout-ms`=10000）
+- 响应字段：`status`、`body`（响应体截断到 `devhelper.cli.max-response-bytes`=256KB 并置 `truncated`）、`instanceId`/`address`（实际命中的实例）、`durationMs`
+- 错误约定：app 未注册或无 UP 实例 → 400；instanceId 不存在 → 404；目标连接失败 → 502；读超时 → 504（均 `{error}` 体）
+- 与 JOB 模块联动：本地 Groovy 脚本的 `cli` 绑定即该接口的进程内封装（零 HTTP 开销）；远程 GLUE 脚本可经 HTTP 调本接口
+- 控制台注册中心页：每个实例行有「直调」按钮，弹窗内选方法/路径/请求体直接调用并展示响应
+- Admin API（前缀 `/admin/api/cli`）：`GET /apps`、`POST /invoke`（请求体可加 `"raw":true` 走透明代理模式：目标 status/content-type 原样返回、命中实例在响应头 `X-Devhelper-Instance`——远程 GLUE 注入的 DevCli 助手即走该模式）
+- 配置：`devhelper.cli.enabled`（默认 true）、`http-timeout-ms`、`max-response-bytes`、`public-url`（远程 GLUE 注入助手回连地址）、`glue-helper-enabled`（是否注入 DevCli，默认 true）
+
+验证：`scripts/smoke.sh` 内含 CLI 正/反例与本地 Groovy `cli` 直调断言；远程 GLUE 透传经 sample-client 官方执行器实测（脚本内调 CLI 接口回调 200）。
 
 
 ## 快速开始
@@ -195,6 +267,8 @@ public interface OldSystemClient { ... }
 | DELETE | /manual/{app}/{id} | 删除手动服务 |
 | POST | /instance/{app}/{id}/status?value= | 任意实例状态覆盖 |
 | DELETE | /instance/{app}/{id}/status?value= | 删除状态覆盖（恢复） |
+| GET | /cli/apps | 注册应用与实例清单（CLI） |
+| POST | /cli/invoke | 按服务名转发 HTTP 请求到注册实例（CLI） |
 
 鉴权：配置 `devhelper.admin.token: <token>` 后所有请求需带 `X-Admin-Token: <token>` 头；缺省关闭。
 
@@ -231,7 +305,7 @@ eureka:
 ## 冒烟测试
 
 ```bash
-bash scripts/smoke.sh    # Eureka 协议 + MQ + JOB 全链路断言
+bash scripts/smoke.sh    # Eureka 协议 + MQ + JOB（含本地 Groovy）+ CLI + ES 全链路断言
 ```
 
 ## XXL-Job 执行器接入（与接入原生 xxl-job-admin 完全一致）

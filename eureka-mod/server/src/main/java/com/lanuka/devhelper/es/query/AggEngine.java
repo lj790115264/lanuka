@@ -47,16 +47,23 @@ public final class AggEngine {
             if (type == null) {
                 throw new EsException(400, "parsing_exception",
                         "unsupported aggregation type in [" + entry.getKey()
-                                + "] (devhelper-es supports terms/sum/avg/min/max/value_count/stats/cardinality, no nesting)");
+                                + "] (devhelper-es supports terms/composite/sum/avg/min/max/value_count/stats/cardinality)");
             }
             Map<String, Object> spec = QueryEngine.asMap(typeEntry.getValue());
             String field = spec == null ? null : spec.get("field") == null ? null : FieldAccessor.stringify(spec.get("field"));
             Object missing = spec == null ? null : spec.get("missing");
             String name = typedKeys ? type + "#" + entry.getKey() : entry.getKey();
             switch (type) {
-                case "terms":
-                    out.put(termsName(typedKeys, entry.getKey(), hits, field), terms(hits, field, spec, missing));
+                case "terms": {
+                    Map<String, Object> subAggs = subAggsOf(def);
+                    out.put(termsName(typedKeys, entry.getKey(), hits, field), terms(hits, field, spec, missing, subAggs));
                     break;
+                }
+                case "composite": {
+                    Map<String, Object> subAggs = subAggsOf(def);
+                    out.put(name, composite(hits, spec, subAggs));
+                    break;
+                }
                 case "sum":
                     out.put(name, singleValue("sum", sum(hits, field, missing)));
                     break;
@@ -110,9 +117,15 @@ public final class AggEngine {
         return sawFraction ? "dterms#" + name : "lterms#" + name;
     }
 
+    private static Map<String, Object> subAggsOf(Map<String, Object> def) {
+        Map<String, Object> subAggs = QueryEngine.asMap(def.get("aggregations"));
+        return subAggs != null ? subAggs : QueryEngine.asMap(def.get("aggs"));
+    }
+
     private static boolean isAggType(String key) {
         switch (key) {
             case "terms":
+            case "composite":
             case "sum":
             case "avg":
             case "min":
@@ -128,48 +141,62 @@ public final class AggEngine {
 
     // ------------------------------------------------------------ bucket agg
 
+    /**
+     * terms over the hits, grouping the documents per bucket so nested
+     * sub-aggregations (def "aggregations"/"aggs") can recurse into each bucket.
+     * Sub-agg keys are never typed-key prefixed, matching real ES.
+     */
     private static Map<String, Object> terms(List<QueryEngine.ScoredHit> hits, String field,
-                                             Map<String, Object> spec, Object missing) {
+                                             Map<String, Object> spec, Object missing,
+                                             Map<String, Object> subAggs) {
         int size = 10;
         if (spec != null && spec.get("size") instanceof Number) {
             size = ((Number) spec.get("size")).intValue();
         }
-        Map<String, Long> stringCounts = new LinkedHashMap<>();
-        Map<BigDecimal, Long> numberCounts = new LinkedHashMap<>();
-        boolean allNumbers = true;
         long valuesSeen = 0;
+        LinkedHashMap<String, List<QueryEngine.ScoredHit>> groups = new LinkedHashMap<>();
+        LinkedHashMap<String, Object> keyObjects = new LinkedHashMap<>();
         for (QueryEngine.ScoredHit hit : hits) {
             for (Object value : values(hit, field, missing)) {
                 valuesSeen++;
+                String canonical;
+                Object display;
                 if (value instanceof Number) {
-                    numberCounts.merge(new BigDecimal(value.toString()), 1L, Long::sum);
+                    BigDecimal bd = new BigDecimal(value.toString()).stripTrailingZeros();
+                    canonical = bd.toPlainString();
+                    display = bd.scale() <= 0 ? (Object) bd.longValueExact() : (Object) bd.doubleValue();
                 } else {
-                    allNumbers = false;
-                    stringCounts.merge(FieldAccessor.stringify(value), 1L, Long::sum);
+                    canonical = FieldAccessor.stringify(value);
+                    display = canonical;
                 }
+                groups.computeIfAbsent(canonical, k -> new ArrayList<>()).add(hit);
+                keyObjects.putIfAbsent(canonical, display);
             }
         }
+        List<Map.Entry<String, List<QueryEngine.ScoredHit>>> ordered = new ArrayList<>(groups.entrySet());
+        ordered.sort((a, b) -> {
+            int byCount = Long.compare(b.getValue().size(), a.getValue().size());
+            if (byCount != 0) {
+                return byCount;
+            }
+            return compareKeys(a.getKey(), b.getKey());
+        });
         List<Map<String, Object>> buckets = new ArrayList<>();
-        if (allNumbers) {
-            numberCounts.entrySet().stream()
-                    .sorted((a, b) -> Long.compare(b.getValue(), a.getValue()) != 0
-                            ? Long.compare(b.getValue(), a.getValue())
-                            : a.getKey().compareTo(b.getKey()))
-                    .limit(size)
-                    .forEach(e -> buckets.add(bucket(e.getKey(), e.getValue())));
-        } else {
-            // Mixed/strings: merge numeric keys into string keys so buckets stay uniform.
-            Map<String, Long> counts = new LinkedHashMap<>();
-            numberCounts.forEach((k, v) -> counts.merge(k.toPlainString(), v, Long::sum));
-            stringCounts.forEach((k, v) -> counts.merge(k, v, Long::sum));
-            counts.entrySet().stream()
-                    .sorted((a, b) -> Long.compare(b.getValue(), a.getValue()) != 0
-                            ? Long.compare(b.getValue(), a.getValue())
-                            : a.getKey().compareTo(b.getKey()))
-                    .limit(size)
-                    .forEach(e -> buckets.add(bucket(e.getKey(), e.getValue())));
+        long inBuckets = 0;
+        for (Map.Entry<String, List<QueryEngine.ScoredHit>> group : ordered) {
+            if (buckets.size() >= size) {
+                break;
+            }
+            List<QueryEngine.ScoredHit> members = group.getValue();
+            inBuckets += members.size();
+            Map<String, Object> bucket = new LinkedHashMap<>();
+            bucket.put("key", keyObjects.get(group.getKey()));
+            bucket.put("doc_count", (long) members.size());
+            if (subAggs != null && !subAggs.isEmpty()) {
+                bucket.putAll(build(members, subAggs, false));
+            }
+            buckets.add(bucket);
         }
-        long inBuckets = buckets.stream().mapToLong(b -> (Long) b.get("doc_count")).sum();
         long other = valuesSeen - inBuckets;
 
         Map<String, Object> result = new LinkedHashMap<>();
@@ -179,11 +206,182 @@ public final class AggEngine {
         return result;
     }
 
-    private static Map<String, Object> bucket(Object key, long count) {
-        Map<String, Object> b = new LinkedHashMap<>();
-        b.put("key", key);
-        b.put("doc_count", count);
-        return b;
+    private static int compareKeys(String a, String b) {
+        try {
+            return new BigDecimal(a).compareTo(new BigDecimal(b));
+        } catch (NumberFormatException e) {
+            return a.compareTo(b);
+        }
+    }
+
+    // ------------------------------------------------------------ composite agg
+
+    /** One composite source: terms over a field, or a fixed-interval date histogram. */
+    private static final class CompositeSource {
+        final String keyName;
+        final String field;
+        final boolean dateHistogram;
+        long interval = 86_400_000L;
+
+        CompositeSource(String keyName, String field, boolean dateHistogram) {
+            this.keyName = keyName;
+            this.field = field;
+            this.dateHistogram = dateHistogram;
+        }
+
+        /** Bucket key value for one document; null when missing (and missing_bucket=false). */
+        Object valueOf(Map<String, Object> source, boolean missingBucket) {
+            List<Object> values = FieldAccessor.resolve(source, field);
+            if (values.isEmpty()) {
+                return missingBucket ? null : null;
+            }
+            if (!dateHistogram) {
+                return values.get(0);
+            }
+            Long millis = DateTimes.parseToMillis(values.get(0));
+            return millis == null ? null : Math.floorDiv(millis, interval) * interval;
+        }
+    }
+
+    /**
+     * Multi-source composite buckets with after-key pagination, mirroring the
+     * real response shape: {"after_key": {...}, "buckets": [{key: {...},
+     * doc_count, <sub-aggs>}]}. Sources support terms and date_histogram
+     * (fixed interval in ms; bucket keys are epoch millis, as in real ES).
+     */
+    private static Map<String, Object> composite(List<QueryEngine.ScoredHit> hits,
+                                                 Map<String, Object> spec, Map<String, Object> subAggs) {
+        int size = 10;
+        if (spec != null && spec.get("size") instanceof Number) {
+            size = ((Number) spec.get("size")).intValue();
+        }
+        List<CompositeSource> sources = new ArrayList<>();
+        for (Object srcObj : QueryEngine.asList(spec == null ? null : spec.get("sources"))) {
+            Map<String, Object> src = QueryEngine.asMap(srcObj);
+            if (src == null || src.isEmpty()) {
+                continue;
+            }
+            Map.Entry<String, Object> entry = src.entrySet().iterator().next();
+            Map<String, Object> inner = QueryEngine.asMap(entry.getValue());
+            Map<String, Object> terms = inner == null ? null : QueryEngine.asMap(inner.get("terms"));
+            Map<String, Object> hist = inner == null ? null : QueryEngine.asMap(inner.get("date_histogram"));
+            if (terms != null && terms.get("field") != null) {
+                sources.add(new CompositeSource(entry.getKey(), FieldAccessor.stringify(terms.get("field")), false));
+            } else if (hist != null && hist.get("field") != null) {
+                CompositeSource source = new CompositeSource(entry.getKey(),
+                        FieldAccessor.stringify(hist.get("field")), true);
+                if (hist.get("interval") instanceof Number) {
+                    source.interval = ((Number) hist.get("interval")).longValue();
+                }
+                sources.add(source);
+            } else {
+                throw new EsException(400, "parsing_exception",
+                        "unsupported composite source [" + entry.getKey() + "] (only terms / date_histogram sources are supported)");
+            }
+        }
+        if (sources.isEmpty()) {
+            throw new EsException(400, "parsing_exception", "composite aggregation requires sources");
+        }
+
+        // group docs by the tuple of bucket values
+        LinkedHashMap<String, List<QueryEngine.ScoredHit>> groups = new LinkedHashMap<>();
+        LinkedHashMap<String, List<Object>> displayKeys = new LinkedHashMap<>();
+        for (QueryEngine.ScoredHit hit : hits) {
+            List<Object> keyValues = new ArrayList<>(sources.size());
+            StringBuilder canonical = new StringBuilder();
+            for (CompositeSource source : sources) {
+                Object v = source.valueOf(hit.doc.source, false);
+                if (v == null) {
+                    keyValues = null;
+                    break;
+                }
+                keyValues.add(v);
+                if (v instanceof Number) {
+                    canonical.append(new BigDecimal(v.toString()).stripTrailingZeros().toPlainString());
+                } else {
+                    canonical.append(FieldAccessor.stringify(v));
+                }
+                canonical.append('\u0001');
+            }
+            if (keyValues == null) {
+                continue;
+            }
+            String key = canonical.toString();
+            groups.computeIfAbsent(key, k -> new ArrayList<>()).add(hit);
+            displayKeys.putIfAbsent(key, keyValues);
+        }
+
+        // "after" in the request narrows to buckets strictly after that key
+        List<Object> after = null;
+        Map<String, Object> afterSpec = QueryEngine.asMap(spec == null ? null : spec.get("after"));
+        if (afterSpec != null && !afterSpec.isEmpty()) {
+            after = new ArrayList<>(sources.size());
+            for (CompositeSource source : sources) {
+                after.add(afterSpec.get(source.keyName));
+            }
+        }
+        if (after != null) {
+            List<String> keys = new ArrayList<>(groups.keySet());
+            for (String key : keys) {
+                if (compareTuples(displayKeys.get(key), after) <= 0) {
+                    groups.remove(key);
+                }
+            }
+        }
+
+        List<Map.Entry<String, List<QueryEngine.ScoredHit>>> ordered = new ArrayList<>(groups.entrySet());
+        ordered.sort((a, b) -> compareTuples(displayKeys.get(a.getKey()), displayKeys.get(b.getKey())));
+
+        List<Map<String, Object>> buckets = new ArrayList<>();
+        Map<String, Object> lastKey = afterSpec != null ? new LinkedHashMap<>(afterSpec) : null;
+        for (Map.Entry<String, List<QueryEngine.ScoredHit>> group : ordered) {
+            if (buckets.size() >= size) {
+                break;
+            }
+            List<Object> keyValues = displayKeys.get(group.getKey());
+            Map<String, Object> keyMap = new LinkedHashMap<>();
+            for (int i = 0; i < sources.size(); i++) {
+                keyMap.put(sources.get(i).keyName, keyValues.get(i));
+            }
+            lastKey = keyMap;
+            List<QueryEngine.ScoredHit> members = group.getValue();
+            Map<String, Object> bucket = new LinkedHashMap<>();
+            bucket.put("key", keyMap);
+            bucket.put("doc_count", (long) members.size());
+            if (subAggs != null && !subAggs.isEmpty()) {
+                bucket.putAll(build(members, subAggs, false));
+            }
+            buckets.add(bucket);
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (lastKey != null) {
+            result.put("after_key", lastKey);
+        }
+        result.put("buckets", buckets);
+        return result;
+    }
+
+    /** Ascending tuple comparison; nulls (absent after-values) sort before anything. */
+    private static int compareTuples(List<Object> a, List<Object> b) {
+        for (int i = 0; i < Math.min(a.size(), b.size()); i++) {
+            Object va = a.get(i);
+            Object vb = b.get(i);
+            int cmp;
+            if (va == null && vb == null) {
+                cmp = 0;
+            } else if (va == null) {
+                cmp = -1;
+            } else if (vb == null) {
+                cmp = 1;
+            } else {
+                cmp = FieldAccessor.compare(va, vb);
+            }
+            if (cmp != 0) {
+                return cmp;
+            }
+        }
+        return Integer.compare(a.size(), b.size());
     }
 
     // ------------------------------------------------------------ metric aggs

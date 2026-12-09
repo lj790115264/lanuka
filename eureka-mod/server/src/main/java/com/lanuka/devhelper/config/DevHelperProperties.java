@@ -26,6 +26,8 @@ public class DevHelperProperties {
 
     private final Es es = new Es();
 
+    private final Cli cli = new Cli();
+
     public String getDataDir() {
         return dataDir;
     }
@@ -48,6 +50,10 @@ public class DevHelperProperties {
 
     public Es getEs() {
         return es;
+    }
+
+    public Cli getCli() {
+        return cli;
     }
 
     public static class Admin {
@@ -221,6 +227,63 @@ public class DevHelperProperties {
 
         public void setMaxScrollContexts(int maxScrollContexts) {
             this.maxScrollContexts = maxScrollContexts;
+        }
+    }
+
+    public static class Cli {
+        /** Master switch for the service-invocation CLI API (/admin/api/cli). */
+        private boolean enabled = true;
+        /** Default read timeout for one CLI forward, overridable per request. */
+        private int httpTimeoutMs = 10000;
+        /** Response bytes kept per invoke; larger replies are cut and flagged truncated. */
+        private int maxResponseBytes = 262144;
+        /**
+         * Address executors use to reach this DevHelper (embedded into the DevCli
+         * helper injected into remote GLUE_GROOVY sources). localhost works when
+         * the executor runs on the same host; set the LAN address otherwise.
+         */
+        private String publicUrl = "http://localhost:8761";
+        /** Auto-append the DevCli helper class to remote GLUE_GROOVY script sources. */
+        private boolean glueHelperEnabled = true;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public int getHttpTimeoutMs() {
+            return httpTimeoutMs;
+        }
+
+        public void setHttpTimeoutMs(int httpTimeoutMs) {
+            this.httpTimeoutMs = httpTimeoutMs;
+        }
+
+        public int getMaxResponseBytes() {
+            return maxResponseBytes;
+        }
+
+        public void setMaxResponseBytes(int maxResponseBytes) {
+            this.maxResponseBytes = maxResponseBytes;
+        }
+
+        public String getPublicUrl() {
+            return publicUrl;
+        }
+
+        public void setPublicUrl(String publicUrl) {
+            this.publicUrl = publicUrl;
+        }
+
+        public boolean isGlueHelperEnabled() {
+            return glueHelperEnabled;
+        }
+
+        public void setGlueHelperEnabled(boolean glueHelperEnabled) {
+            this.glueHelperEnabled = glueHelperEnabled;
         }
     }
 }

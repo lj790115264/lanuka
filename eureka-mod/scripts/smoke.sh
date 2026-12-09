@@ -160,6 +160,96 @@ listed=$(curl -s "$BASE/admin/api/job/apps" | grep -c '"smoke-job-app"' || true)
 [ "$listed" = 0 ] && c=ok || c=still-there
 check "job apps no longer contains smoke-job-app" ok "$c"
 
+# ---- CLI module (service invocation) + local Groovy jobs ----
+# self-referencing manual service: CLI forwards requests back to this server
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/admin/api/manual" \
+  -H "Content-Type: application/json" \
+  -d '{"appName":"smoke-cli","ipAddr":"127.0.0.1","port":8761,"metadata":{"env":"smoke"}}')
+check "cli self manual service -> 200" 200 "$code"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/admin/api/cli/apps")
+check "cli apps -> 200" 200 "$code"
+
+cliapps=$(curl -s "$BASE/admin/api/cli/apps" | grep -c '"appname":"SMOKE-CLI"' || true)
+[ "$cliapps" -gt 0 ] && c=ok || c=missing
+check "cli apps contains SMOKE-CLI" ok "$c"
+
+clists=$(curl -s -X POST "$BASE/admin/api/cli/invoke" \
+  -H "Content-Type: application/json" \
+  -d '{"app":"smoke-cli","method":"GET","path":"/admin/api/cli/apps"}' \
+  | sed -n 's/.*"status":\([0-9]*\),"contentType.*/\1/p')
+check "cli invoke self GET -> 200" 200 "$clists"
+
+clipost=$(curl -s -X POST "$BASE/admin/api/cli/invoke" \
+  -H "Content-Type: application/json" \
+  -d '{"app":"smoke-cli","method":"POST","path":"/admin/api/mq/send","body":"{\"topic\":\"smoke-cli-topic\",\"body\":\"cli-payload\"}"}' \
+  | sed -n 's/.*"status":\([0-9]*\),"contentType.*/\1/p')
+check "cli invoke self POST -> 200" 200 "$clipost"
+
+# raw transparent-proxy mode (used by the GLUE DevCli helper): target body verbatim
+rawcode=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/admin/api/cli/invoke" \
+  -H "Content-Type: application/json" \
+  -d '{"app":"smoke-cli","method":"GET","path":"/admin/api/cli/apps","raw":true}')
+check "cli raw passthrough status -> 200" 200 "$rawcode"
+
+rawbody=$(curl -s -X POST "$BASE/admin/api/cli/invoke" \
+  -H "Content-Type: application/json" \
+  -d '{"app":"smoke-cli","method":"GET","path":"/admin/api/cli/apps","raw":true}')
+echo "$rawbody" | grep -q 'SMOKE-CLI' && c=ok || c=missing
+check "cli raw passthrough body verbatim" ok "$c"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/admin/api/cli/invoke" \
+  -H "Content-Type: application/json" -d '{"app":"NO-SUCH-CLI-APP","method":"GET","path":"/x"}')
+check "cli invoke unknown app -> 400" 400 "$code"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/admin/api/cli/invoke" \
+  -H "Content-Type: application/json" -d '{"app":"SMOKE-CLI","method":"TRACE","path":"/x"}')
+check "cli invoke bad method -> 400" 400 "$code"
+
+# local Groovy job: happy path with the cli binding
+TMPF="${TMPDIR:-/tmp}/devhelper-smoke-groovy.json"
+cat > "$TMPF" << 'EOF'
+{"glueType":"GLUE_GROOVY","local":true,"executorParams":"smoke","glueSource":"// smoke local groovy\ndef r = cli.get('SMOKE-CLI', '/admin/api/cli/apps')\nlog('invoke status=' + r.status)\nif (r.status != 200) { throw new IllegalStateException('cli failed') }\nlog('SMOKE-GROOVY-MARK')"}
+EOF
+glogid=$(curl -s -X POST "$BASE/admin/api/job/trigger" \
+  -H "Content-Type: application/json" -d @"$TMPF" \
+  | sed -n 's/.*"logId":\([0-9]*\).*/\1/p')
+[ -n "$glogid" ] && c=ok || c=missing
+check "local groovy trigger accepted (logId=$glogid)" ok "$c"
+
+sleep 3
+ghandled=$(curl -s "$BASE/admin/api/job/logs?limit=20" \
+  | grep -c "\"logId\":$glogid.*\"handleCode\":200" || true)
+[ "$ghandled" -gt 0 ] && c=ok || c=missing
+check "local groovy finished handleCode=200" ok "$c"
+
+gcontent=$(curl -s "$BASE/admin/api/job/logs/$glogid/log-detail?fromLineNum=1" \
+  | grep -c "SMOKE-GROOVY-MARK" || true)
+[ "$gcontent" -gt 0 ] && c=ok || c=missing
+check "local groovy rolling log contains marker" ok "$c"
+
+# local Groovy job: script error surfaces as handleCode=500 with the root cause
+elogid=$(curl -s -X POST "$BASE/admin/api/job/trigger" \
+  -H "Content-Type: application/json" \
+  -d '{"glueType":"GLUE_GROOVY","local":true,"glueSource":"throw new RuntimeException(\"smoke-boom\")"}' \
+  | sed -n 's/.*"logId":\([0-9]*\).*/\1/p')
+sleep 2
+ehandled=$(curl -s "$BASE/admin/api/job/logs?limit=20" \
+  | grep -c "\"logId\":$elogid.*\"handleMsg\":\"script error: smoke-boom\"" || true)
+[ "$ehandled" -gt 0 ] && c=ok || c=missing
+check "local groovy script error -> 500 (smoke-boom)" ok "$c"
+
+# remote GLUE validation: GLUE_GROOVY without source is refused before dispatch
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/admin/api/job/trigger" \
+  -H "Content-Type: application/json" \
+  -d '{"glueType":"GLUE_GROOVY","appname":"smoke-job-app","glueSource":""}')
+check "remote GLUE without source -> 400" 400 "$code"
+
+# cleanup the self-referencing manual service (after the groovy checks that use it)
+code=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE \
+  "$BASE/admin/api/manual/SMOKE-CLI/SMOKE-CLI:127.0.0.1:8761")
+check "cli self manual service deleted -> 200" 200 "$code"
+
 # ---- ES module (devhelper ES on port 9200) ----
 ES="${ES:-http://localhost:9200}"
 

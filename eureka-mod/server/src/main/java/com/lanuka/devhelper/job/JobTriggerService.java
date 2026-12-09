@@ -1,5 +1,6 @@
 package com.lanuka.devhelper.job;
 
+import com.lanuka.devhelper.cli.GlueCliInjector;
 import com.lanuka.devhelper.config.DevHelperProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,6 +26,10 @@ public class JobTriggerService {
     public static final String BLOCK_DISCARD = "DISCARD_LATER";
     public static final String BLOCK_COVER = "COVER_EARLY";
 
+    /** Official GlueTypeEnum values dispatchable here (BEAN handlers / Groovy scripts). */
+    public static final String GLUE_BEAN = "BEAN";
+    public static final String GLUE_GROOVY = "GLUE_GROOVY";
+
     private final DevHelperProperties props;
     private final JobRegistry registry;
     private final JobTriggerLog triggerLog;
@@ -39,6 +44,10 @@ public class JobTriggerService {
 
     public static boolean isValidBlockStrategy(String s) {
         return BLOCK_SERIAL.equals(s) || BLOCK_DISCARD.equals(s) || BLOCK_COVER.equals(s);
+    }
+
+    public static boolean isValidGlueType(String s) {
+        return GLUE_BEAN.equals(s) || GLUE_GROOVY.equals(s);
     }
 
     /**
@@ -64,9 +73,28 @@ public class JobTriggerService {
      */
     public JobTriggerLog.Record trigger(String appname, String address, String executorHandler,
                                         String executorParams, String blockStrategy, int executorTimeout) {
+        return trigger(appname, address, executorHandler, executorParams, blockStrategy,
+                executorTimeout, GLUE_BEAN, "");
+    }
+
+    /**
+     * Fire one manual trigger with glue fields. For GLUE_GROOVY the script source
+     * travels in TriggerParam; glueUpdatetime = triggerTime guarantees the executor
+     * recompiles (its ScriptJobHandler cache keys on jobId+glueUpdatetime, and
+     * jobId=logId is fresh per trigger anyway). Remote GLUE sources get the DevCli
+     * helper appended at dispatch time (the record keeps the user's original text).
+     */
+    public JobTriggerLog.Record trigger(String appname, String address, String executorHandler,
+                                        String executorParams, String blockStrategy, int executorTimeout,
+                                        String glueType, String glueSource) {
         JobTriggerLog.Record rec = triggerLog.begin(appname, address, executorHandler,
-                executorParams == null ? "" : executorParams, blockStrategy, executorTimeout);
+                executorParams == null ? "" : executorParams, blockStrategy, executorTimeout,
+                glueType, glueSource);
         try {
+            String dispatchSource = rec.glueSource;
+            if (GLUE_GROOVY.equals(rec.glueType)) {
+                dispatchSource = GlueCliInjector.inject(props, rec.glueSource);
+            }
             Map<String, Object> param = new LinkedHashMap<>();
             // All 12 official TriggerParam fields; jobId=logId keeps triggers independent.
             param.put("jobId", (int) rec.logId);
@@ -76,9 +104,9 @@ public class JobTriggerService {
             param.put("executorTimeout", rec.executorTimeout);
             param.put("logId", rec.logId);
             param.put("logDateTime", rec.triggerTime);
-            param.put("glueType", "BEAN");
-            param.put("glueSource", "");
-            param.put("glueUpdatetime", 0L);
+            param.put("glueType", rec.glueType);
+            param.put("glueSource", dispatchSource);
+            param.put("glueUpdatetime", GLUE_GROOVY.equals(rec.glueType) ? rec.triggerTime : 0L);
             param.put("broadcastIndex", 0);
             param.put("broadcastTotal", 1);
 

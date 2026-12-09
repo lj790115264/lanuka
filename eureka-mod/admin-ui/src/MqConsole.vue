@@ -18,9 +18,31 @@
       <el-row :gutter="12" class="stat-row" v-if="status">
         <el-col :span="8">
           <el-card shadow="never" class="stat">
-            <div class="stat-label">Broker 地址</div>
-            <div class="stat-value-sm">{{ status.brokerAddress ?? '-' }}</div>
-            <div class="stat-attr">NameServer 端口 {{ status.nameserverPort }} · rocketmq-client 直连可用</div>
+            <div class="stat-label">NameServer 地址（客户端直连）</div>
+            <div class="copy-row">
+              <code class="ns-addr">{{ nameserverAddr }}</code>
+              <el-button
+                :icon="DocumentCopy"
+                circle
+                plain
+                size="small"
+                title="复制 NameServer 地址"
+                :disabled="!status?.nameserverPort"
+                @click="copyText(nameserverAddr, '已复制 NameServer 地址')"
+              />
+            </div>
+            <div class="attr-row">
+              <span>Broker {{ status.brokerAddress ?? '-' }} · rocketmq-client 直连可用</span>
+              <el-button
+                link
+                type="primary"
+                size="small"
+                :disabled="!status?.nameserverPort"
+                @click="copyText(clientYaml, '已复制客户端配置')"
+              >
+                复制客户端配置
+              </el-button>
+            </div>
           </el-card>
         </el-col>
         <el-col :span="8">
@@ -45,7 +67,7 @@
         type="info"
         :closable="false"
         class="warn"
-        title="纯内存队列：Topic/消息/位点重启后清空；每队列最多保留 10000 条（自动丢最旧）。客户端把 nameserver 指到本机 9876 即可收发。"
+        title="纯内存队列：Topic/消息/位点重启后清空；每队列最多保留 10000 条（自动丢最旧）。客户端把 nameserver 指到本机 {{ status.nameserverPort }} 即可收发。"
       />
 
       <div class="toolbar">
@@ -195,7 +217,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElNotification } from 'element-plus'
-import { Back, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { Back, DocumentCopy, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import {
   api,
   type MqConsumerJson,
@@ -238,6 +260,34 @@ const filteredConsumers = computed(() => {
 const sendVisible = ref(false)
 const sending = ref(false)
 const sendForm = reactive({ topic: '', tag: '', key: '', queueId: -1, body: '' })
+
+/** NameServer 地址：rocketmq-client / rocketmq-spring 直连此地址即可收发 */
+const nameserverAddr = computed(() =>
+  status.value?.nameserverPort ? `localhost:${status.value.nameserverPort}` : '-',
+)
+
+/** rocketmq-spring-boot-starter 的客户端配置片段，便于贴进业务工程 */
+const clientYaml = computed(() =>
+  status.value?.nameserverPort ? `rocketmq:\n  name-server: ${nameserverAddr.value}` : '',
+)
+
+/** 复制文本到剪贴板，非安全上下文（http 远程访问）时降级 execCommand */
+async function copyText(text: string, tip: string) {
+  if (!text || text === '-') return
+  try {
+    await navigator.clipboard.writeText(text)
+  } catch {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    document.execCommand('copy')
+    document.body.removeChild(ta)
+  }
+  ElMessage.success(tip)
+}
 
 const msgVisible = ref(false)
 const msgLoading = ref(false)
@@ -406,6 +456,25 @@ async function redeliver(row: MqMessageJson) {
   margin-top: 4px;
 }
 .stat-attr {
+  font-size: 12px;
+  color: #909399;
+}
+.copy-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.ns-addr {
+  font-size: 18px;
+  font-weight: 600;
+  font-family: Consolas, monospace;
+}
+.attr-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
   font-size: 12px;
   color: #909399;
 }

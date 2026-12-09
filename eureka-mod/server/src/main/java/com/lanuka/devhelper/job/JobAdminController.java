@@ -20,22 +20,35 @@ import java.util.Map;
  * Admin API for the job module: executor list, manual trigger with params,
  * trigger history, result callbacks and rolling log proxy. Error conventions
  * mirror MqAdminController ({error} bodies with 400/404/502/503).
+ *
+ * Trigger modes: BEAN / GLUE_GROOVY via a live executor, or local=true to run
+ * a Groovy script in-process (LocalGroovyRunner) - records keep address="local"
+ * so kill/log-detail route to the local runner and log store instead of the
+ * executor proxy.
  */
 @RestController
 @RequestMapping("/admin/api/job")
 public class JobAdminController {
 
+    /** Body cap for GLUE script sources. */
+    private static final int MAX_GLUE_SOURCE_BYTES = 128 * 1024;
+
     private final DevHelperProperties props;
     private final JobRegistry registry;
     private final JobTriggerLog triggerLog;
     private final JobTriggerService triggerService;
+    private final LocalGroovyRunner localRunner;
+    private final LocalJobLogStore localLogStore;
 
     public JobAdminController(DevHelperProperties props, JobRegistry registry,
-                              JobTriggerLog triggerLog, JobTriggerService triggerService) {
+                              JobTriggerLog triggerLog, JobTriggerService triggerService,
+                              LocalGroovyRunner localRunner, LocalJobLogStore localLogStore) {
         this.props = props;
         this.registry = registry;
         this.triggerLog = triggerLog;
         this.triggerService = triggerService;
+        this.localRunner = localRunner;
+        this.localLogStore = localLogStore;
     }
 
     @GetMapping("/status")
@@ -61,15 +74,26 @@ public class JobAdminController {
         if (!props.getJob().isEnabled()) {
             return notStarted();
         }
-        String appname = str(body.get("appname"));
-        String address = str(body.get("address"));
-        String handler = str(body.get("executorHandler"));
-        if (appname == null || appname.trim().isEmpty()) {
-            return badRequest("appname is required");
+        boolean local = boolOf(body.get("local"));
+        String glueType = str(body.get("glueType"));
+        if (glueType == null || glueType.trim().isEmpty()) {
+            glueType = JobTriggerService.GLUE_BEAN;
+        } else if (!JobTriggerService.isValidGlueType(glueType.trim())) {
+            return badRequest("unknown glueType: " + glueType + " (BEAN / GLUE_GROOVY)");
         }
-        if (handler == null || handler.trim().isEmpty()) {
-            return badRequest("executorHandler is required");
+        glueType = glueType.trim();
+        String glueSource = str(body.get("glueSource"));
+        if (glueType.equals(JobTriggerService.GLUE_GROOVY)) {
+            if (glueSource == null || glueSource.trim().isEmpty()) {
+                return badRequest("glueSource is required for GLUE_GROOVY");
+            }
+            if (glueSource.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_GLUE_SOURCE_BYTES) {
+                return badRequest("glueSource exceeds " + MAX_GLUE_SOURCE_BYTES + " bytes");
+            }
+        } else if (glueSource == null) {
+            glueSource = "";
         }
+
         String blockStrategy = str(body.get("blockStrategy"));
         if (blockStrategy == null || blockStrategy.trim().isEmpty()) {
             blockStrategy = JobTriggerService.BLOCK_SERIAL;
@@ -81,13 +105,36 @@ public class JobAdminController {
         if (timeout < 0) {
             return badRequest("timeoutSeconds must be >= 0 (0 = no limit)");
         }
+        String params = str(body.get("executorParams"));
+
+        // Local mode: run the Groovy script in this process; no executor needed.
+        if (local) {
+            if (!glueType.equals(JobTriggerService.GLUE_GROOVY)) {
+                return badRequest("local=true only supports glueType GLUE_GROOVY");
+            }
+            return toJson(localRunner.submit(glueSource, params, timeout));
+        }
+
+        String appname = str(body.get("appname"));
+        String address = str(body.get("address"));
+        String handler = str(body.get("executorHandler"));
+        if (appname == null || appname.trim().isEmpty()) {
+            return badRequest("appname is required");
+        }
+        // GLUE_GROOVY runs via the executor's ScriptJobHandler; no bean handler name needed.
+        if (handler == null || handler.trim().isEmpty()) {
+            if (glueType.equals(JobTriggerService.GLUE_BEAN)) {
+                return badRequest("executorHandler is required");
+            }
+            handler = "";
+        }
         String resolved = triggerService.resolveAddress(appname.trim(), address);
         if (resolved == null) {
             return badRequest("no alive executor address for app: " + appname.trim()
                     + " (executor must be connected and beating)");
         }
         JobTriggerLog.Record rec = triggerService.trigger(appname.trim(), resolved, handler.trim(),
-                str(body.get("executorParams")), blockStrategy, timeout);
+                params, blockStrategy, timeout, glueType, glueSource);
         return toJson(rec);
     }
 
@@ -114,6 +161,15 @@ public class JobAdminController {
         if (rec == null) {
             return notFound("trigger log not found: " + logId);
         }
+        // Local runs never touch the executor proxy.
+        if (LocalGroovyRunner.LOCAL_ADDRESS.equals(rec.address)) {
+            boolean killed = localRunner.kill(logId);
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("logId", logId);
+            result.put("killed", killed);
+            result.put("msg", killed ? "stop flag raised, interrupt sent" : "not running anymore");
+            return result;
+        }
         try {
             XxlReturn<Object> ret = triggerService.kill(rec);
             Map<String, Object> result = new LinkedHashMap<>();
@@ -136,6 +192,10 @@ public class JobAdminController {
         if (rec == null) {
             return notFound("trigger log not found: " + logId);
         }
+        // Local runs read from the in-memory log store, not the executor proxy.
+        if (LocalGroovyRunner.LOCAL_ADDRESS.equals(rec.address)) {
+            return localLogStore.read(logId, Math.max(fromLineNum, 1), rec);
+        }
         try {
             return triggerService.readLog(rec, Math.max(fromLineNum, 1));
         } catch (IOException e) {
@@ -154,6 +214,7 @@ public class JobAdminController {
         m.put("executorParams", r.executorParams);
         m.put("blockStrategy", r.blockStrategy);
         m.put("executorTimeout", r.executorTimeout);
+        m.put("glueType", r.glueType);
         m.put("triggerTime", r.triggerTime);
         m.put("triggerCode", r.triggerCode);
         m.put("triggerMsg", r.triggerMsg);
@@ -176,6 +237,13 @@ public class JobAdminController {
 
     private static String str(Object o) {
         return o == null ? null : String.valueOf(o);
+    }
+
+    private static boolean boolOf(Object o) {
+        if (o instanceof Boolean) {
+            return (Boolean) o;
+        }
+        return o != null && ("true".equalsIgnoreCase(String.valueOf(o).trim()));
     }
 
     private static int intOf(Object o, int dft) {

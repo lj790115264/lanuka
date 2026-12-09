@@ -40,6 +40,13 @@
             <artifactId>oceanbase-client</artifactId>
             <version>2.4.19</version>
         </dependency>
+        <!-- JOB module: local Groovy runner (GLUE_GROOVY-style scripts executed in-process).
+             2.4.x is the last line that runs on this project's JDK 8. -->
+        <dependency>
+            <groupId>org.codehaus.groovy</groupId>
+            <artifactId>groovy</artifactId>
+            <version>2.4.21</version>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
