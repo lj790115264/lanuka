@@ -28,6 +28,8 @@ public class DevHelperProperties {
 
     private final Cli cli = new Cli();
 
+    private final Sftp sftp = new Sftp();
+
     public String getDataDir() {
         return dataDir;
     }
@@ -54,6 +56,10 @@ public class DevHelperProperties {
 
     public Cli getCli() {
         return cli;
+    }
+
+    public Sftp getSftp() {
+        return sftp;
     }
 
     public static class Admin {
@@ -227,6 +233,20 @@ public class DevHelperProperties {
 
         public void setMaxScrollContexts(int maxScrollContexts) {
             this.maxScrollContexts = maxScrollContexts;
+        }
+    }
+
+    public static class Sftp {
+        /** Master switch for the embedded SFTP server (listener port 2222 etc. are
+         *  runtime-editable via /admin/api/sftp/config, not yml). */
+        private boolean enabled = true;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
         }
     }
 

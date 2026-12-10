@@ -13,7 +13,9 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/admin/api': 'http://localhost:8761',
+      // Defaults to the real server on 8761; override when running a dev backend
+      // elsewhere, e.g. DEV_API_TARGET=http://localhost:8799 npm run dev
+      '/admin/api': process.env.DEV_API_TARGET || 'http://localhost:8761',
     },
   },
 })

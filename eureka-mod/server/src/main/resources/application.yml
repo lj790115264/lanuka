@@ -84,6 +84,13 @@ devhelper:
     public-url: http://localhost:8761
     # 是否注入 DevCli（脚本自带同名类时自动跳过）
     glue-helper-enabled: true
+  sftp:
+    # 本地 SFTP 服务端（DevHelper SFTP 模块）：FileZilla / scp / 代码 JSch 直连本机传文件。
+    # 端口/账号/密码/根目录/authorized_keys 均为运行时配置（控制台或 PUT /admin/api/sftp/config 修改，
+    # 保存后自动重启监听），持久化在 {devhelper.data-dir}/sftp/server.json。
+    # 初次启动默认：端口 2222，账号 devhelper/devhelper，根目录 {data-dir}/sftp/root。
+    # SSH host key 固化在 {data-dir}/sftp/hostkey.pem，重启不变。
+    enabled: true
 
 logging:
   level:

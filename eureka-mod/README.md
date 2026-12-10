@@ -163,6 +163,23 @@ curl -X POST http://localhost:8761/admin/api/cli/invoke \
 验证：`scripts/smoke.sh` 内含 CLI 正/反例与本地 Groovy `cli` 直调断言；远程 GLUE 透传经 sample-client 官方执行器实测（脚本内调 CLI 接口回调 200）。
 
 
+## 模块六：SFTP 服务端（本地内嵌 SFTP 服务器）
+
+本地内嵌 SFTP 服务器（Apache MINA sshd）：**FileZilla / scp / 代码里的 JSch 直连本机传文件**，与 ES 模块同思路——本地起服务端给别人连。密码与公钥（authorized_keys）两种认证。
+
+- **开箱即用**：初次启动默认 `sftp://devhelper@本机:2222`（账号 `devhelper` / 密码 `devhelper`），根目录 `{data-dir}/sftp/root`
+- **运行时配置**：端口/账号/密码/根目录/authorized_keys 路径全部走控制台或 `PUT /admin/api/sftp/config`，持久化在 `{data-dir}/sftp/server.json`，**保存后自动重启监听**（无需重启 Java 进程）；密码接口不回显，留空 = 保持已存
+- **公钥认证**：把客户端公钥（`id_*.pub` 内容，OpenSSH 格式一行一个）追加到 `{data-dir}/sftp/authorized_keys` 即可免密登录（用户名仍需匹配配置账号）
+- **Host key 固化**：SSH 主机密钥存 `{data-dir}/sftp/hostkey.pem`，服务重启后客户端不会报 "host key changed"
+- 控制台 SFTP 页（`#/sftp`）：**文件浏览 tab**（浏览 SFTP 根目录内容、双击进目录、下载/删除客户端上传的文件，路径逃逸防护）+ 服务配置 tab（连接地址一键复制、实时会话数、启停/重启、配置表单）
+- Admin API（前缀 `/admin/api/sftp`）：`GET /status`（含 `started`/`port`/`liveSessions`/`hasPassword`）、`GET /config`、`PUT /config`（校验+落盘+热重启；`password` 留空=沿用）、`POST /start|stop|restart`、`GET /files?path=`（列根目录内容，目录优先排序）、`GET /files/download?path=`（流式下载）、`DELETE /files?path=`（删除文件/目录，递归 + 10000 条目上限）——文件端点均限定在根目录内，`..` 等逃逸路径返回 400
+- 错误约定：配置非法（端口越界/空用户名）→ 400 `{error}`；`devhelper.sftp.enabled=false` → 503；启动失败（端口占用等）在 `status.error` 里报告
+- 配置：`devhelper.sftp.enabled`（默认 true）——唯一 yml 项，其余均为运行时配置
+- 安全提示：本地/可信局域网开发用；密码明文存 server.json；默认账号请自行修改；对外暴露请自担风险
+
+验证：`server` 内置 JUnit 集成测试用真实 JSch 客户端打服务器：密码认证上传/下载/列目录/重命名 round-trip、错误密码拒绝、ECDSA 公钥（authorized_keys）免密认证、热改配置换端口换账号后新旧凭证行为、停止/启动生命周期、非法配置拒绝且不影响运行中的服务，6 项全过。
+
+
 ## 快速开始
 
 ```bash
@@ -269,6 +286,13 @@ public interface OldSystemClient { ... }
 | DELETE | /instance/{app}/{id}/status?value= | 删除状态覆盖（恢复） |
 | GET | /cli/apps | 注册应用与实例清单（CLI） |
 | POST | /cli/invoke | 按服务名转发 HTTP 请求到注册实例（CLI） |
+| GET | /sftp/status | SFTP 服务端状态（started/port/账号/会话数） |
+| GET | /sftp/config | 当前运行时配置（密码不回显） |
+| PUT | /sftp/config | 改端口/账号/密码/根目录（校验+落盘+热重启） |
+| POST | /sftp/start、/stop、/restart | 启停内嵌 SFTP 监听 |
+| GET | /sftp/files?path= | 列 SFTP 根目录内容（目录优先，防路径逃逸） |
+| GET | /sftp/files/download?path= | 从根目录下载文件（流式 + UTF-8 文件名） |
+| DELETE | /sftp/files?path= | 删除文件/目录（递归，10000 条目上限） |
 
 鉴权：配置 `devhelper.admin.token: <token>` 后所有请求需带 `X-Admin-Token: <token>` 头；缺省关闭。
 
@@ -305,7 +329,7 @@ eureka:
 ## 冒烟测试
 
 ```bash
-bash scripts/smoke.sh    # Eureka 协议 + MQ + JOB（含本地 Groovy）+ CLI + ES 全链路断言
+bash scripts/smoke.sh    # Eureka 协议 + MQ + JOB（含本地 Groovy）+ CLI + ES + SFTP 服务端断言
 ```
 
 ## XXL-Job 执行器接入（与接入原生 xxl-job-admin 完全一致）

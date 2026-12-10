@@ -53,6 +53,26 @@
             <artifactId>groovy</artifactId>
             <version>2.4.21</version>
         </dependency>
+        <!-- SFTP server module: embedded Apache MINA sshd (last 2.x line running on JDK 8).
+             sshd-sftp provides the SFTP subsystem, sshd-core the transport/auth layer. -->
+        <dependency>
+            <groupId>org.apache.sshd</groupId>
+            <artifactId>sshd-core</artifactId>
+            <version>2.12.1</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.sshd</groupId>
+            <artifactId>sshd-sftp</artifactId>
+            <version>2.12.1</version>
+        </dependency>
+        <!-- SFTP server tests only: JSch client (maintained fork, same com.jcraft.jsch
+             package/API as the abandoned original) exercising the server end-to-end. -->
+        <dependency>
+            <groupId>com.github.mwiede</groupId>
+            <artifactId>jsch</artifactId>
+            <version>0.2.21</version>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>

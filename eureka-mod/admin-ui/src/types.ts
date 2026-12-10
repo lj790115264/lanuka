@@ -258,6 +258,51 @@ export interface EsRunJson {
   error?: string
 }
 
+// ------------------------------------------------------------- SFTP module
+
+/** 内嵌 SFTP 服务端状态（enabled=false 时仅有 enabled 字段） */
+export interface SftpStatusJson {
+  enabled: boolean
+  started: boolean
+  port: number
+  username: string
+  rootDir: string
+  authorizedKeysPath: string
+  hasPassword: boolean
+  liveSessions: number
+  error?: string
+}
+
+/** 服务端运行时配置；password 留空表示保持已存密码 */
+export interface SftpConfigJson {
+  port: number
+  username: string
+  rootDir: string
+  authorizedKeysPath: string
+}
+
+export interface SftpConfigInput {
+  port: number
+  username: string
+  password: string
+  rootDir: string
+  authorizedKeysPath: string
+}
+
+/** SFTP 根目录内的文件/目录条目 */
+export interface SftpFileJson {
+  name: string
+  dir: boolean
+  size: number
+  mtime: number
+}
+
+export interface SftpFileListJson {
+  /** 归一化后的路径，根目录为 "/"，子目录形如 "/logs" */
+  path: string
+  entries: SftpFileJson[]
+}
+
 async function handle<T>(resp: Response): Promise<T> {
   if (!resp.ok) {
     let msg = `HTTP ${resp.status}`
@@ -497,4 +542,37 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(def),
     }).then((r) => handle<CliInvokeResult>(r)),
+
+  // ----------------------------------------------------------- SFTP module
+
+  sftpStatus: () => fetch('/admin/api/sftp/status').then((r) => handle<SftpStatusJson>(r)),
+
+  sftpGetConfig: () => fetch('/admin/api/sftp/config').then((r) => handle<SftpConfigJson>(r)),
+
+  /** 保存运行时配置（校验 + 持久化 + 自动重启监听）；password 留空 = 保持已存 */
+  sftpSaveConfig: (def: SftpConfigInput) =>
+    fetch('/admin/api/sftp/config', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(def),
+    }).then((r) => handle<{ saved: boolean; started: boolean }>(r)),
+
+  sftpStart: () =>
+    fetch('/admin/api/sftp/start', { method: 'POST' }).then((r) => handle<{ started: boolean }>(r)),
+
+  sftpStop: () =>
+    fetch('/admin/api/sftp/stop', { method: 'POST' }).then((r) => handle<{ started: boolean }>(r)),
+
+  sftpRestart: () =>
+    fetch('/admin/api/sftp/restart', { method: 'POST' }).then((r) => handle<{ started: boolean }>(r)),
+
+  /** 列 SFTP 根目录内容；path 相对根目录，空串 = 根目录 */
+  sftpFiles: (path: string) =>
+    fetch(`/admin/api/sftp/files?path=${encodeURIComponent(path)}`).then((r) => handle<SftpFileListJson>(r)),
+
+  /** 删除根目录内的文件/目录（目录递归） */
+  sftpFileDelete: (path: string) =>
+    fetch(`/admin/api/sftp/files?path=${encodeURIComponent(path)}`, { method: 'DELETE' }).then((r) =>
+      handle<{ deleted: string; entries: number }>(r),
+    ),
 }

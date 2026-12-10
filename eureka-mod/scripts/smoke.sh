@@ -16,6 +16,10 @@ check() { # check <name> <expected> <actual>
 
 APP=SMOKEAPP
 INST=smoke-i-1
+# Port the CLI section registers its self-referencing service on - derived from BASE
+# so the script also works against instances on non-default ports.
+SELFPORT=$(echo "$BASE" | sed -n 's|.*:\([0-9]*\)$|\1|p')
+SELFPORT="${SELFPORT:-8761}"
 REG_BODY='{"instance":{"instanceId":"smoke-i-1","hostName":"smokehost","app":"SMOKEAPP","ipAddr":"10.9.9.9","status":"UP","overriddenStatus":"UNKNOWN","port":{"$":18080,"@enabled":"true"},"securePort":{"$":443,"@enabled":"false"},"countryId":1,"dataCenterInfo":{"@class":"com.netflix.appinfo.InstanceInfo$DefaultDataCenterInfo","name":"MyOwn"},"vipAddress":"smokeapp","lastDirtyTimestamp":"1700000000000"}}'
 
 # ---- Eureka REST protocol ----
@@ -164,7 +168,7 @@ check "job apps no longer contains smoke-job-app" ok "$c"
 # self-referencing manual service: CLI forwards requests back to this server
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/admin/api/manual" \
   -H "Content-Type: application/json" \
-  -d '{"appName":"smoke-cli","ipAddr":"127.0.0.1","port":8761,"metadata":{"env":"smoke"}}')
+  -d '{"appName":"smoke-cli","ipAddr":"127.0.0.1","port":'$SELFPORT',"metadata":{"env":"smoke"}}')
 check "cli self manual service -> 200" 200 "$code"
 
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/admin/api/cli/apps")
@@ -247,7 +251,7 @@ check "remote GLUE without source -> 400" 400 "$code"
 
 # cleanup the self-referencing manual service (after the groovy checks that use it)
 code=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE \
-  "$BASE/admin/api/manual/SMOKE-CLI/SMOKE-CLI:127.0.0.1:8761")
+  "$BASE/admin/api/manual/SMOKE-CLI/SMOKE-CLI:127.0.0.1:$SELFPORT")
 check "cli self manual service deleted -> 200" 200 "$code"
 
 # ---- ES module (devhelper ES on port 9200) ----
@@ -297,6 +301,88 @@ check "DELETE /smoke-es -> 200" 200 "$code"
 
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/admin/api/es/status")
 check "admin es status -> 200" 200 "$code"
+
+# ---- SFTP module (embedded SFTP server; real transfers covered by JSch unit tests) ----
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/admin/api/sftp/status")
+check "sftp status -> 200" 200 "$code"
+
+started=$(curl -s "$BASE/admin/api/sftp/status" | grep -c '"started":true' || true)
+[ "$started" -gt 0 ] && c=ok || c=down
+check "sftp server started" ok "$c"
+
+port=$(curl -s "$BASE/admin/api/sftp/status" | sed -n 's/.*"port":\([0-9]*\).*/\1/p')
+[ -n "$port" ] && c=ok || c=missing
+check "sftp status reports port ($port)" ok "$c"
+
+leaked=$(curl -s "$BASE/admin/api/sftp/config" | grep -c '"password":"[^"]' || true)
+[ "$leaked" = 0 ] && c=ok || c=leaked
+check "sftp config never echoes the password" ok "$c"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/admin/api/sftp/config" \
+  -H "Content-Type: application/json" \
+  -d '{"port":70000,"username":"x","password":"y"}')
+check "sftp invalid port -> 400" 400 "$code"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/admin/api/sftp/config" \
+  -H "Content-Type: application/json" \
+  -d '{"port":2222,"username":"smoke","password":"smoke-pass"}')
+check "sftp save config -> 200 (hot restart)" 200 "$code"
+
+user=$(curl -s "$BASE/admin/api/sftp/status" | grep -c '"username":"smoke"' || true)
+[ "$user" -gt 0 ] && c=ok || c=missing
+check "sftp config applied (username=smoke)" ok "$c"
+
+stillup=$(curl -s "$BASE/admin/api/sftp/status" | grep -c '"started":true' || true)
+[ "$stillup" -gt 0 ] && c=ok || c=down
+check "sftp server still running after config change" ok "$c"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/admin/api/sftp/stop")
+check "sftp stop -> 200" 200 "$code"
+
+stopped=$(curl -s "$BASE/admin/api/sftp/status" | grep -c '"started":false' || true)
+[ "$stopped" -gt 0 ] && c=ok || c=running
+check "sftp server stopped" ok "$c"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/admin/api/sftp/start")
+check "sftp start -> 200" 200 "$code"
+
+again=$(curl -s "$BASE/admin/api/sftp/status" | grep -c '"started":true' || true)
+[ "$again" -gt 0 ] && c=ok || c=down
+check "sftp server back up" ok "$c"
+
+# restore the default account so the smoke run leaves a sane state
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/admin/api/sftp/config" \
+  -H "Content-Type: application/json" \
+  -d '{"port":2222,"username":"devhelper","password":"devhelper"}')
+check "sftp restore default config -> 200" 200 "$code"
+
+# root file management: list / download / delete + traversal guards
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/admin/api/sftp/files?path=")
+check "sftp list root -> 200" 200 "$code"
+
+# test file goes into the instance's actual SFTP root (unescape JSON "C:\\..." -> C:\...)
+SFTPROOT=$(curl -s "$BASE/admin/api/sftp/status" | sed -n 's/.*"rootDir":"\([^"]*\)".*/\1/p' | sed 's/\\\\/\\/g')
+echo "smoke-file-$(date +%s)" > "$SFTPROOT/smoke-file.txt"
+listed=$(curl -s "$BASE/admin/api/sftp/files?path=" | grep -c '"name":"smoke-file.txt"' || true)
+[ "$listed" -gt 0 ] && c=ok || c=missing
+check "sftp root listing contains smoke-file.txt" ok "$c"
+
+body=$(curl -s "$BASE/admin/api/sftp/files/download?path=/smoke-file.txt")
+echo "$body" | grep -q "^smoke-file-" && c=ok || c=bad
+check "sftp download returns file content" ok "$c"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/admin/api/sftp/files?path=../")
+check "sftp path escape -> 400" 400 "$code"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/admin/api/sftp/files/download?path=/no-such-file.txt")
+check "sftp download missing file -> 404" 404 "$code"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$BASE/admin/api/sftp/files?path=/smoke-file.txt")
+check "sftp delete file -> 200" 200 "$code"
+
+gone=$(curl -s "$BASE/admin/api/sftp/files?path=" | grep -c '"name":"smoke-file.txt"' || true)
+[ "$gone" = 0 ] && c=ok || c=still-there
+check "sftp deleted file gone from listing" ok "$c"
 
 echo
 echo "smoke: $PASS passed, $FAIL failed"

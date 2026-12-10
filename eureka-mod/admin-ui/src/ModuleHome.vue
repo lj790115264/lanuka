@@ -37,6 +37,7 @@ import {
   DataAnalysis,
   Document,
   DocumentCopy,
+  FolderOpened,
   MagicStick,
   Postcard,
   Tickets,
@@ -103,6 +104,16 @@ const modules = ref([
     desc: '格式化、校验、结构化对比、转义反转义，纯浏览器本地处理',
     icon: DocumentCopy,
     color: '#9254de',
+    available: true,
+    status: '可用',
+    metrics: '',
+  },
+  {
+    id: 'sftp',
+    title: 'SFTP 服务端',
+    desc: '本地内嵌 SFTP 服务器，FileZilla / scp / 代码直连传文件，密码或公钥认证',
+    icon: FolderOpened,
+    color: '#13c2c2',
     available: true,
     status: '可用',
     metrics: '',
@@ -194,6 +205,24 @@ async function refreshEurekaStatus() {
     }
   } catch {
     const m = modules.value.find((x) => x.id === 'es')!
+    m.status = '已停止'
+    m.metrics = ''
+  }
+  try {
+    const s = await api.sftpStatus()
+    const m = modules.value.find((x) => x.id === 'sftp')!
+    if (!s.enabled) {
+      m.status = '已禁用'
+      m.metrics = ''
+    } else if (s.started) {
+      m.status = '运行中'
+      m.metrics = `端口 ${s.port} · ${s.liveSessions} 个会话`
+    } else {
+      m.status = '已停止'
+      m.metrics = ''
+    }
+  } catch {
+    const m = modules.value.find((x) => x.id === 'sftp')!
     m.status = '已停止'
     m.metrics = ''
   }
